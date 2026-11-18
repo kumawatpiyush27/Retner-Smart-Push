@@ -16,7 +16,7 @@ export const loader = () => {
 </head>
 <body>
     <h1>Privacy Policy</h1>
-    <p class="update-date">Last updated: December 31, 2025</p>
+    <p class="update-date">Last updated: November 19, 2026</p>
 
     <p>Retner Smart Push ("we", "us", or "our") provides a web push notification service for Shopify merchants. This Privacy Policy describes how we collect, use, and handle your personal information when you use our app.</p>
 
@@ -27,6 +27,7 @@ export const loader = () => {
         <li>Anonymous Push Subscription Tokens</li>
         <li>Device type (Desktop/Mobile)</li>
         <li>Browser language settings</li>
+        <li>Shopping activity on the merchant's store linked only to the anonymous push subscription: products viewed, cart contents and last visit time</li>
     </ul>
 
     <h2>2. How We Use Your Information</h2>
@@ -34,6 +35,7 @@ export const loader = () => {
     <ul>
         <li>Send web push notifications explicitly requested by the user.</li>
         <li>Provide analytics to the merchant (e.g., number of subscribers).</li>
+        <li>Send the merchant's automated reminders that the subscriber opted into notifications for (e.g., items left in the cart, a product they viewed, new arrivals after a long absence). Shopping activity is used only for these reminders on that same store and is never sold or shared.</li>
         <li>Authenticate the merchant via Shopify's secure API.</li>
     </ul>
 

@@ -1,250 +1,314 @@
-// Push Notification Helper for Shopify
-// Place this file in your Shopify theme: Assets > push-notification-helper.js
+// Retner SmartPush — storefront helper (theme app extension asset).
+// Talks to the Shopify app through the app proxy (/apps/push/*), which
+// Shopify signs, so no backend URL or secret lives in the theme.
+(function () {
+    'use strict';
 
-// IMPORTANT: Ensure your Shopify App Proxy (e.g., /apps/push) points to your Vercel Backend URL.
-// You do not need to hardcode the URL here if using the proxy.
-const BACKEND_URL = ''; // Kept for reference, logic uses /apps/push proxy below
+    var VAPID_PUBLIC_KEY = 'BN2u6-t6iC6o0CKza2ifWfNy_OSovucgNlZwgeWoMbAYME6b5qdgdDD6WIX6c_SOAF-R15ZepMt0N4eTdFZlU04';
+    var PROXY = '/apps/push';
+    var SW_SCOPE = PROXY + '/';
+    var VISIT_EVERY_MS = 6 * 60 * 60 * 1000;
+    var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
 
-// -----------------------------------------------------------------------------
-// Cart / Customer identity helpers
-// -----------------------------------------------------------------------------
-// Read Shopify's `cart` cookie. On every Shopify storefront, when at least one
-// item is added to the cart Shopify sets a cookie named `cart` whose value is
-// the cart token. The same token is included in the `checkouts/update` webhook
-// payload, so we use it as the join key between push subscription and
-// abandoned checkout.
-function _readCartTokenFromCookie() {
-    try {
-        const match = document.cookie.match(/(?:^|;\s*)cart=([^;]+)/);
-        return match ? decodeURIComponent(match[1]) : null;
-    } catch (e) { return null; }
-}
+    // ------------------------------------------------------------ helpers
+    function store(key, value) {
+        try {
+            if (value === undefined) return window.localStorage.getItem(key);
+            if (value === null) window.localStorage.removeItem(key);
+            else window.localStorage.setItem(key, value);
+        } catch (e) { return null; }
+        return null;
+    }
 
-// Hit /cart.js as a fallback — works even before the cart cookie is written.
-async function _fetchCartToken() {
-    try {
-        const r = await fetch('/cart.js', { credentials: 'same-origin' });
-        if (!r.ok) return null;
-        const j = await r.json();
-        return j && j.token ? j.token : null;
-    } catch (e) { return null; }
-}
+    function root() {
+        try { return (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/'; } catch (e) { return '/'; }
+    }
 
-// Shopify exposes the logged-in customer id via ShopifyAnalytics. May be null
-// for anonymous shoppers — that's fine, cart_token still works as a fallback.
-function _readCustomerId() {
-    try {
-        if (window.ShopifyAnalytics &&
-            window.ShopifyAnalytics.meta &&
-            window.ShopifyAnalytics.meta.page &&
-            window.ShopifyAnalytics.meta.page.customerId) {
-            return String(window.ShopifyAnalytics.meta.page.customerId);
+    function shopHandle() {
+        if (window.Shopify && window.Shopify.shop) return window.Shopify.shop.split('.')[0];
+        return window.location.hostname.replace('www.', '').split('.')[0];
+    }
+
+    function readCustomerId() {
+        try {
+            var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta;
+            if (m && m.page && m.page.customerId) return String(m.page.customerId);
+            if (window.__st && window.__st.cid) return String(window.__st.cid);
+        } catch (e) {}
+        return null;
+    }
+
+    function readCartCookie() {
+        try {
+            var match = document.cookie.match(/(?:^|;\s*)cart=([^;]+)/);
+            return match ? decodeURIComponent(match[1]) : null;
+        } catch (e) { return null; }
+    }
+
+    function post(path, body) {
+        if (!nativeFetch) return Promise.resolve(null);
+        return nativeFetch(PROXY + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            credentials: 'same-origin',
+            keepalive: true
+        }).catch(function () { return null; });
+    }
+
+    // Endpoint of this browser's push subscription (also for people who
+    // subscribed before this script version stored it).
+    var endpointPromise = null;
+    function getEndpoint() {
+        var cached = store('retnerEndpoint');
+        if (cached) return Promise.resolve(cached);
+        if (endpointPromise) return endpointPromise;
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) {
+            return Promise.resolve(null);
         }
-        if (window.__st && window.__st.cid) return String(window.__st.cid);
-    } catch (e) {}
-    return null;
-}
+        endpointPromise = navigator.serviceWorker.getRegistration(SW_SCOPE).then(function (reg) {
+            return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+        }).then(function (sub) {
+            var ep = sub && sub.endpoint ? sub.endpoint : null;
+            if (ep) { store('retnerEndpoint', ep); store('pushNotificationSubscribed', 'true'); }
+            return ep;
+        }).catch(function () { return null; });
+        return endpointPromise;
+    }
 
-async function _resolveCartToken() {
-    return _readCartTokenFromCookie() || await _fetchCartToken();
-}
+    // ---------------------------------------------------------- tracking
+    function cartPayload(cart) {
+        var items = (cart.items || []).slice(0, 20).map(function (i) {
+            return {
+                variant_id: i.variant_id || i.id,
+                product_id: i.product_id,
+                quantity: i.quantity,
+                title: i.title,
+                product_title: i.product_title,
+                image: i.image || (i.featured_image && i.featured_image.url) || '',
+                url: i.url,
+                price: i.final_price != null ? i.final_price : i.price
+            };
+        });
+        return {
+            token: cart.token || readCartCookie(),
+            item_count: cart.item_count,
+            total_price: cart.total_price,
+            currency: cart.currency,
+            items: items
+        };
+    }
 
-// Subscribe to push notifications (Direct App Proxy Method)
-async function subscribeToPushNotifications() {
-    try {
-        if (typeof Notification === 'undefined') {
-            console.warn('Notifications are not supported in this browser/device.');
-            return { success: false, message: 'Notifications not supported' };
-        }
-        console.log('Step 1: Requesting Permission...');
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-            throw new Error('Permission blocked by user');
-        }
+    function cartSignature(c) {
+        return [String(c.token || '').split('?')[0], c.item_count, c.total_price].concat(
+            c.items.map(function (i) { return i.variant_id + ':' + i.quantity; })
+        ).join('|');
+    }
 
-        console.log('Step 2: Registering SW...');
-        // Note: Using the proxy path for SW to ensure it's served from the same origin
-        const registration = await navigator.serviceWorker.register('/apps/push/sw.js', {
-            scope: '/apps/push/'
+    var syncing = false;
+    var syncAgain = false;
+    function syncCart(force) {
+        if (syncing) { syncAgain = true; return Promise.resolve(); }
+        syncing = true;
+        return getEndpoint().then(function (endpoint) {
+            if (!endpoint || !nativeFetch) return;
+            return nativeFetch(root() + 'cart.js', { credentials: 'same-origin' })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (cart) {
+                    if (!cart) return;
+                    var payload = cartPayload(cart);
+                    if (!payload.token) return;
+                    var sig = cartSignature(payload);
+                    if (!force && sig === store('retnerCartSig')) return;
+                    return post('/track', {
+                        event: 'cart',
+                        endpoint: endpoint,
+                        storeDomain: window.location.hostname,
+                        cart: payload
+                    }).then(function (res) {
+                        if (res && res.ok) store('retnerCartSig', sig);
+                    });
+                });
+        }).catch(function () {}).then(function () {
+            syncing = false;
+            if (syncAgain) { syncAgain = false; syncCart(false); }
+        });
+    }
+
+    var cartTimer = null;
+    function scheduleCartSync() {
+        clearTimeout(cartTimer);
+        cartTimer = setTimeout(function () { syncCart(false); }, 800);
+    }
+
+    function productHandle() {
+        var m = window.location.pathname.match(/\/products\/([^\/?#]+)/);
+        return m ? decodeURIComponent(m[1]) : null;
+    }
+
+    function trackProductView() {
+        var handle = productHandle();
+        if (!handle) return;
+        var key = 'retnerPV:' + handle;
+        try { if (window.sessionStorage.getItem(key)) return; } catch (e) {}
+        getEndpoint().then(function (endpoint) {
+            if (!endpoint || !nativeFetch) return;
+            return nativeFetch(root() + 'products/' + encodeURIComponent(handle) + '.js', { credentials: 'same-origin' })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (p) {
+                    if (!p || !p.id) return;
+                    var image = p.featured_image || (p.images && p.images[0]) || '';
+                    return post('/track', {
+                        event: 'product_view',
+                        endpoint: endpoint,
+                        storeDomain: window.location.hostname,
+                        product: {
+                            id: p.id,
+                            title: p.title,
+                            url: p.url || ('/products/' + handle),
+                            image: image,
+                            price: p.price,
+                            variant_id: p.variants && p.variants[0] ? p.variants[0].id : null
+                        }
+                    }).then(function (res) {
+                        if (res && res.ok) { try { window.sessionStorage.setItem(key, '1'); } catch (e) {} }
+                    });
+                });
+        }).catch(function () {});
+    }
+
+    function trackVisit() {
+        var last = Number(store('retnerLastVisit') || 0);
+        if (Date.now() - last < VISIT_EVERY_MS) return;
+        getEndpoint().then(function (endpoint) {
+            if (!endpoint) return;
+            return post('/track', { event: 'visit', endpoint: endpoint, storeDomain: window.location.hostname }).then(function (res) {
+                if (res && res.ok) store('retnerLastVisit', String(Date.now()));
+            });
+        }).catch(function () {});
+    }
+
+    // Only requests that change the cart (not reads like /cart.js).
+    var CART_WRITE = /\/cart\/(add|change|update|clear)(\.js)?(\?|$)/i;
+
+    function installCartListeners() {
+        ['cart:update', 'cart:refresh', 'cart:change', 'cart:added', 'cart:updated'].forEach(function (ev) {
+            document.addEventListener(ev, scheduleCartSync);
         });
 
-        // Wait for the service worker to be active before proceeding
-        console.log('Step 2.5: Waiting for Service Worker to be active...');
-        let serviceWorker = registration.installing || registration.waiting || registration.active;
+        if (window.fetch && !window.fetch.__retnerPatched) {
+            var orig = window.fetch;
+            var patched = function (input, init) {
+                var p = orig.apply(this, arguments);
+                try {
+                    var url = typeof input === 'string' ? input : (input && input.url) || '';
+                    if (CART_WRITE.test(url)) p.then(scheduleCartSync, function () {});
+                } catch (e) {}
+                return p;
+            };
+            patched.__retnerPatched = true;
+            window.fetch = patched;
+        }
 
-        if (serviceWorker) {
-            await new Promise((resolve) => {
-                if (serviceWorker.state === 'activated') {
-                    resolve();
-                } else {
-                    serviceWorker.addEventListener('statechange', function listener() {
-                        if (serviceWorker.state === 'activated') {
-                            serviceWorker.removeEventListener('statechange', listener);
+        if (window.XMLHttpRequest && !window.XMLHttpRequest.prototype.__retnerPatched) {
+            var open = window.XMLHttpRequest.prototype.open;
+            window.XMLHttpRequest.prototype.open = function (method, url) {
+                try {
+                    if (CART_WRITE.test(String(url || ''))) this.addEventListener('loadend', scheduleCartSync);
+                } catch (e) {}
+                return open.apply(this, arguments);
+            };
+            window.XMLHttpRequest.prototype.__retnerPatched = true;
+        }
+    }
+
+    // ---------------------------------------------------------- subscribe
+    async function subscribeToPushNotifications() {
+        try {
+            if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
+                return { success: false, message: 'Notifications not supported' };
+            }
+            var permission = await Notification.requestPermission();
+            if (permission !== 'granted') throw new Error('Permission blocked by user');
+
+            var registration = await navigator.serviceWorker.register(PROXY + '/sw.js', { scope: SW_SCOPE });
+            var worker = registration.installing || registration.waiting || registration.active;
+            if (worker && worker.state !== 'activated') {
+                await new Promise(function (resolve) {
+                    worker.addEventListener('statechange', function listener() {
+                        if (worker.state === 'activated') {
+                            worker.removeEventListener('statechange', listener);
                             resolve();
                         }
                     });
-                }
+                });
+            }
+
+            var subscription = await registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: VAPID_PUBLIC_KEY
             });
-        }
-
-        console.log('SW Active:', registration);
-
-        console.log('Step 3: Creating Subscription with VAPID...');
-        // Replace this with your actual VAPID Public Key from Vercel env
-        const publicVapidKey = 'BN2u6-t6iC6o0CKza2ifWfNy_OSovucgNlZwgeWoMbAYME6b5qdgdDD6WIX6c_SOAF-R15ZepMt0N4eTdFZlU04';
-
-        const subscription = await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: publicVapidKey
-        });
-        console.log('Subscription Object Created:', JSON.stringify(subscription));
-
-        console.log('Step 4: Sending to Backend via Proxy...');
-
-        // 🔥 DYNAMIC STORE ID: Automatically detects the store identity
-        // Priority: 1. Shopify Object 2. Hostname
-        let dynamicStoreId = 'unknown-store';
-
-        if (window.Shopify && window.Shopify.shop) {
-            // Example: 'zyrajewel.myshopify.com' -> 'zyrajewel'
-            dynamicStoreId = window.Shopify.shop.split('.')[0];
-        } else {
-            // Fallback for non-Shopify or testing: 'zyrajewel.co.in' -> 'zyrajewel'
-            const host = window.location.hostname;
-            dynamicStoreId = host.replace('www.', '').split('.')[0];
-        }
-
-        const storeName = document.title || dynamicStoreId;
-        const storeDomain = window.location.hostname;
-
-        // Cart + Customer identity — required for abandoned-cart matching.
-        const cartToken = await _resolveCartToken();
-        const customerId = _readCustomerId();
-
-        console.log(`📍 Detected Store ID: ${dynamicStoreId}`);
-        console.log(`🛒 Cart Token: ${cartToken ? cartToken.substring(0, 8) + '…' : 'none'}  Customer: ${customerId || 'guest'}`);
-
-        const response = await fetch('/apps/push/subscribe', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                ...subscription.toJSON(),
-                storeId: dynamicStoreId,
-                storeName: storeName,
-                storeDomain: storeDomain,
-                cartToken: cartToken,
-                customerId: customerId
-            })
-        });
-
-        // Remember the endpoint locally so the cart-change listener can keep
-        // the row up-to-date even if the user adds items later.
-        try {
-            const json = subscription.toJSON();
-            localStorage.setItem('retnerEndpoint', json.endpoint);
-            localStorage.setItem('retnerStoreId', dynamicStoreId);
-        } catch (e) {}
-
-        console.log('Server Response Status:', response.status);
-
-        if (!response.ok) {
-            // Try to parse error text to show detailed reason
-            const text = await response.text();
-            throw new Error(`Server Error ${response.status}: ${text}`);
-        }
-
-        console.log('Step 5: Success!');
-        localStorage.setItem('pushNotificationSubscribed', 'true');
-        // Success - no alert needed
-        return { success: true };
-
-    } catch (error) {
-        console.error('Subscription Failed:', error);
-        let errorMessage = error.message;
-        const isPermissionDenied = (typeof Notification !== 'undefined' && Notification.permission === 'denied');
-        if (error.message.includes('blocked') || error.message.includes('denied') || isPermissionDenied) {
-            console.warn('[Retner] Notification permission denied/blocked by user.');
-            return { success: false, message: 'Permission denied', denied: true };
-        }
-        console.error('[Retner] Technical error during subscription:', errorMessage);
-        return { success: false, message: error.message };
-    }
-}
-
-// Check if user is already subscribed
-async function isSubscribed() {
-    // Since we can't check registration on cross-origin, we use local storage flag
-    return localStorage.getItem('pushNotificationSubscribed') === 'true';
-}
-
-// -----------------------------------------------------------------------------
-// Link cart to existing subscription
-// -----------------------------------------------------------------------------
-// Call whenever the cart changes (item added / quantity changed) so the
-// backend knows which cart_token belongs to which push endpoint. Without
-// this the abandoned-cart scheduler cannot find a subscription to notify.
-async function linkCartToSubscription() {
-    try {
-        const endpoint = localStorage.getItem('retnerEndpoint');
-        const storeId = localStorage.getItem('retnerStoreId');
-        if (!endpoint) return; // Not subscribed yet.
-
-        const cartToken = await _resolveCartToken();
-        const customerId = _readCustomerId();
-        if (!cartToken && !customerId) return;
-
-        await fetch('/apps/push/link-cart', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                endpoint: endpoint,
-                cartToken: cartToken,
-                customerId: customerId,
-                storeId: storeId,
-                storeDomain: window.location.hostname
-            })
-        });
-    } catch (e) { /* silent — best effort */ }
-}
-
-// Hook into Shopify's cart events. Different themes expose different hooks,
-// so we listen broadly:
-//   1. The standard 'cart:update' / 'cart:refresh' DOM events (most themes).
-//   2. Intercept fetch() calls to /cart/* endpoints (works on all themes).
-function _installCartListeners() {
-    ['cart:update', 'cart:refresh', 'cart:change', 'cart:added'].forEach(ev => {
-        document.addEventListener(ev, () => { linkCartToSubscription(); });
-    });
-
-    // Patch fetch — fires on AJAX add-to-cart from any theme.
-    if (window.fetch && !window.fetch.__retnerPatched) {
-        const origFetch = window.fetch;
-        window.fetch = function (...args) {
-            const p = origFetch.apply(this, args);
+            var json = subscription.toJSON();
+            var cart = null;
             try {
-                const url = (typeof args[0] === 'string') ? args[0] : (args[0] && args[0].url) || '';
-                if (/\/cart(\/|\.js|\/add|\/update|\/change|\/clear)/i.test(url)) {
-                    p.then(() => setTimeout(linkCartToSubscription, 150)).catch(() => {});
-                }
+                var r = await nativeFetch(root() + 'cart.js', { credentials: 'same-origin' });
+                cart = r.ok ? await r.json() : null;
             } catch (e) {}
-            return p;
-        };
-        window.fetch.__retnerPatched = true;
+
+            var response = await nativeFetch(PROXY + '/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    endpoint: json.endpoint,
+                    expirationTime: json.expirationTime,
+                    keys: json.keys,
+                    storeId: shopHandle(),
+                    storeName: document.title || shopHandle(),
+                    storeDomain: window.location.hostname,
+                    cartToken: (cart && cart.token) || readCartCookie(),
+                    customerId: readCustomerId()
+                })
+            });
+            if (!response.ok) throw new Error('Server Error ' + response.status);
+
+            store('retnerEndpoint', json.endpoint);
+            store('retnerStoreId', shopHandle());
+            store('pushNotificationSubscribed', 'true');
+            store('retnerCartSig', null);
+            syncCart(true);
+            trackProductView();
+            return { success: true };
+        } catch (error) {
+            var denied = typeof Notification !== 'undefined' && Notification.permission === 'denied';
+            if (denied || /blocked|denied/i.test(error.message)) {
+                return { success: false, message: 'Permission denied', denied: true };
+            }
+            console.error('[Retner] Subscription failed:', error.message);
+            return { success: false, message: error.message };
+        }
     }
-}
 
-// Install listeners as soon as the DOM is ready.
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', _installCartListeners);
-} else {
-    _installCartListeners();
-}
+    function isSubscribed() {
+        return Promise.resolve(store('pushNotificationSubscribed') === 'true');
+    }
 
-// Export functions for use in Shopify theme
-window.PushNotifications = {
-    subscribe: subscribeToPushNotifications,
-    isSubscribed: isSubscribed,
-    linkCart: linkCartToSubscription
-};
+    // ------------------------------------------------------------- start
+    function start() {
+        installCartListeners();
+        getEndpoint().then(function (endpoint) {
+            if (!endpoint) return;
+            trackVisit();
+            syncCart(false);
+            trackProductView();
+        });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+
+    window.PushNotifications = {
+        subscribe: subscribeToPushNotifications,
+        isSubscribed: isSubscribed,
+        linkCart: function () { return syncCart(true); }
+    };
+})();

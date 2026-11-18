@@ -1,29 +1,10 @@
-
 import { json } from "@remix-run/node";
-import jwt from "jsonwebtoken";
 import { authenticate } from "../shopify.server";
+import { dashboardUrl } from "../backend.server";
 
+// Returns a one-hour login link to the Retner SmartPush dashboard.
 export const loader = async ({ request }) => {
     const { session } = await authenticate.admin(request);
-
-    // Secret for signing JWT - Must match backend!
-    const secret = 'retner_sso_final_2025';
-
-    if (!secret) {
-        throw new Response("SSO Secret Config Missing", { status: 500 });
-    }
-
-    // Create Token
-    const payload = {
-        shop: session.shop,
-        timestamp: Date.now(),
-        role: 'admin'
-    };
-
-    const token = jwt.sign(payload, secret, { expiresIn: "5m" }); // Short expiry
-
-    // Return URL instead of Redirecting
-    const dashboardUrl = `https://push-retner.vercel.app/store-admin?sso_token=${token}&shop=${session.shop}`;
-
-    return json({ url: dashboardUrl });
+    const view = new URL(request.url).searchParams.get("view") || undefined;
+    return json({ url: dashboardUrl(session.shop, view) });
 };

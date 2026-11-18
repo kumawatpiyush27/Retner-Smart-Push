@@ -1,5 +1,5 @@
 import { json } from "@remix-run/node";
-import { useLoaderData, useSubmit, useNavigation } from "@remix-run/react";
+import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
   Layout,
@@ -11,247 +11,150 @@ import {
   Badge,
   Button,
   Banner,
-  Divider,
-  Icon,
+  InlineGrid,
 } from "@shopify/polaris";
-import {
-  NotificationIcon,
-  CartIcon,
-  CheckIcon,
-  ChevronRightIcon
-} from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
+import { backendFetch, dashboardUrl } from "../backend.server";
+
+const AUTOMATIONS = [
+  { key: "welcome", name: "Welcome notification", desc: "Thank new subscribers the moment they subscribe." },
+  { key: "abandoned_cart", name: "Abandoned cart recovery", desc: "Up to 3 reminders with the product photo and a one-tap link that rebuilds the cart." },
+  { key: "browse_abandonment", name: "Browse abandonment", desc: "Remind subscribers about a product they viewed but did not add to the cart." },
+  { key: "winback", name: "Win-back", desc: "Bring back subscribers who have not visited for a while." },
+];
+
+const COMING_NEXT = [
+  { name: "Price drop", desc: "Alert shoppers when a product they viewed gets cheaper." },
+  { name: "Back in stock", desc: "Notify shoppers when a sold-out product is available again." },
+  { name: "Order thank-you", desc: "Thank buyers after checkout and stop cart reminders instantly." },
+  { name: "Shipping updates", desc: "Shipped, out for delivery and delivered notifications." },
+];
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const shopHandle = session.shop.split('.')[0];
-
-  try {
-    const res = await fetch(`https://push-retner.vercel.app/my-store/automations?storeId=${shopHandle}`);
-    const data = await res.json();
-    return json({ shopHandle, automations: data.automations || {} });
-  } catch (err) {
-    return json({ shopHandle, automations: {}, error: "Failed to load automations" });
-  }
+  const res = await backendFetch(session.shop, "/my-store/automations");
+  return json({
+    data: res.ok && res.data.success ? res.data : null,
+    error: res.ok ? null : "Could not load automations. Please refresh.",
+    editUrl: dashboardUrl(session.shop, "automations"),
+  });
 };
 
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const shopHandle = session.shop.split('.')[0];
-  const formData = await request.formData();
-  
-  const type = formData.get("type"); // 'welcome' or 'abandoned'
-  const enabled = formData.get("enabled") === "true";
+  const form = await request.formData();
+  const key = String(form.get("key") || "");
+  const enabled = form.get("enabled") === "true";
 
-  // Note: We need to fetch current settings first to not overwrite title/body with nulls
-  // For simplicity in this demo, we'll just send the toggle. 
-  // In a real app, you'd fetch current values from DB in the action too.
-  
-  try {
-    // Fetch current to preserve content
-    const currentRes = await fetch(`https://push-retner.vercel.app/my-store/automations?storeId=${shopHandle}`);
-    const current = await currentRes.json();
-    const settings = current.automations || {};
-
-    const payload = {
-        storeId: shopHandle,
-        welcomeEnabled: type === 'welcome' ? enabled : settings.welcome_enabled,
-        welcomeTitle: settings.welcome_title,
-        welcomeBody: settings.welcome_body,
-        abandonedEnabled: type === 'abandoned' ? enabled : settings.abandoned_enabled,
-        abandonedTitle: settings.abandoned_title,
-        abandonedBody: settings.abandoned_body,
-        abandonedConfig: settings.abandoned_config
-    };
-
-    await fetch(`https://push-retner.vercel.app/my-store/update-automations`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    return json({ success: true });
-  } catch (e) {
-    return json({ success: false, error: e.message });
+  const current = await backendFetch(session.shop, "/my-store/automations");
+  const config = current.ok && current.data.automations ? current.data.automations[key] : null;
+  if (!config) return json({ ok: false, message: "Could not load the automation. Please try again." });
+  if (enabled && config.needs_review) {
+    return json({ ok: false, message: "Please review this automation in the dashboard before turning it on." });
   }
+  const { needs_review, imported_from_legacy, ...rest } = config;
+  const res = await backendFetch(session.shop, "/my-store/automations", {
+    method: "POST",
+    body: { automation: key, config: { ...rest, enabled } },
+  });
+  if (!res.ok || !res.data.success) {
+    const errors = (res.data && res.data.errors) || [];
+    return json({ ok: false, message: errors[0] || "Could not update. Open the dashboard to finish the setup." });
+  }
+  return json({ ok: true, message: enabled ? "Automation turned on." : "Automation turned off." });
 };
 
+function statusBadge(cfg) {
+  if (cfg && cfg.needs_review) return <Badge tone="warning">Review needed</Badge>;
+  return cfg && cfg.enabled ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>;
+}
+
 export default function AutomationsPage() {
-  const { automations, shopHandle } = useLoaderData();
+  const { data, error, editUrl } = useLoaderData();
+  const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
-  const isSaving = navigation.state === "submitting";
+  const busyKey = navigation.state === "submitting" ? navigation.formData?.get("key") : null;
 
-  const toggleAutomation = (type, currentStatus) => {
-    submit({ type, enabled: !currentStatus }, { method: "POST" });
-  };
-
-  const openDashboard = () => {
-    window.open(`https://push-retner.vercel.app/store-admin?shop=${shopHandle}`, '_blank');
-  };
+  const openDashboard = () => window.open(editUrl, "_blank");
+  const health = data?.health || {};
 
   return (
-    <Page
-      title="Automations"
-      backAction={{ content: 'Dashboard', url: '/app' }}
-    >
+    <Page title="Automations" backAction={{ content: "Dashboard", url: "/app" }}
+      primaryAction={{ content: "Edit in dashboard", onAction: openDashboard }}>
       <Layout>
         <Layout.Section>
-          <Banner tone="info">
-            <p>Automations run 24/7 to recover abandoned carts and welcome new subscribers without you lifting a finger.</p>
-          </Banner>
+          <BlockStack gap="300">
+            {error && <Banner tone="critical">{error}</Banner>}
+            {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
+            <Banner tone="info">
+              <p>Automations run on their own every 5 minutes. Turn them on here; edit the text, timing and discount codes in the dashboard.</p>
+            </Banner>
+          </BlockStack>
         </Layout.Section>
 
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <InlineStack gap="400" blockAlign="center">
-                  <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                    <Icon source={NotificationIcon} tone="base" />
-                  </Box>
-                  <BlockStack gap="100">
-                    <Text variant="headingMd">Welcome Notification</Text>
-                    <Text tone="subdued">Sent immediately when someone subscribes.</Text>
-                  </BlockStack>
-                </InlineStack>
-                <InlineStack gap="300">
-                  <Badge tone={automations.welcome_enabled ? "success" : "attention"}>
-                    {automations.welcome_enabled ? "Active" : "Inactive"}
-                  </Badge>
-                  <Button 
-                    variant={automations.welcome_enabled ? "secondary" : "primary"}
-                    onClick={() => toggleAutomation('welcome', automations.welcome_enabled)}
-                    loading={isSaving}
-                  >
-                    {automations.welcome_enabled ? "Deactivate" : "Activate"}
-                  </Button>
-                </InlineStack>
-              </InlineStack>
-              
-              <Divider />
-              
-              <Box padding="400" background="bg-surface-secondary" borderRadius="200">
-                <BlockStack gap="200">
-                  <Text fontWeight="bold">Current Content:</Text>
-                  <Text variant="bodySm">Title: {automations.welcome_title || "Welcome!"}</Text>
-                  <Text variant="bodySm">Message: {automations.welcome_body || "Thanks for subscribing."}</Text>
-                  <Box paddingBlockStart="200">
-                    <Button variant="plain" onClick={openDashboard} icon={ChevronRightIcon}>Edit Content in Dashboard</Button>
-                  </Box>
-                </BlockStack>
-              </Box>
+        {data && (
+          <Layout.Section>
+            <Card>
+              <InlineGrid columns={{ xs: 2, md: 4 }} gap="400">
+                <BlockStack gap="100"><Text tone="subdued">Subscribers</Text><Text variant="headingLg">{health.subscribers ?? 0}</Text></BlockStack>
+                <BlockStack gap="100"><Text tone="subdued">Open carts (7 days)</Text><Text variant="headingLg">{health.open_carts ?? 0}</Text></BlockStack>
+                <BlockStack gap="100"><Text tone="subdued">Product views (7 days)</Text><Text variant="headingLg">{health.product_views_7d ?? 0}</Text></BlockStack>
+                <BlockStack gap="100"><Text tone="subdued">Engine</Text><Text variant="headingLg">{health.engine_ok ? "Running" : "Starting"}</Text></BlockStack>
+              </InlineGrid>
+            </Card>
+          </Layout.Section>
+        )}
 
-              <InlineStack align="space-between">
-                <Text tone="subdued">Performance: <b>{automations.welcome_sent_count || 0}</b> Sent | <b>{automations.welcome_click_count || 0}</b> Clicks</Text>
-              </InlineStack>
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <InlineStack gap="400" blockAlign="center">
-                  <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                    <Icon source={CartIcon} tone="base" />
-                  </Box>
-                  <BlockStack gap="100">
-                    <Text variant="headingMd">Abandoned Cart Recovery</Text>
-                    <Text tone="subdued">Sent automatically to users who leave checkout.</Text>
-                  </BlockStack>
-                </InlineStack>
-                <InlineStack gap="300">
-                  <Badge tone={automations.abandoned_enabled ? "success" : "attention"}>
-                    {automations.abandoned_enabled ? "Active" : "Inactive"}
-                  </Badge>
-                  <Button 
-                    variant={automations.abandoned_enabled ? "secondary" : "primary"}
-                    onClick={() => toggleAutomation('abandoned', automations.abandoned_enabled)}
-                    loading={isSaving}
-                  >
-                    {automations.abandoned_enabled ? "Deactivate" : "Activate"}
-                  </Button>
-                </InlineStack>
-              </InlineStack>
-              
-              <Divider />
-
-              <Box padding="400" background="bg-surface-secondary" borderRadius="200">
-                <BlockStack gap="200">
-                   <InlineStack gap="200"><Icon source={CheckIcon} tone="success" /><Text variant="bodySm">3-Step reminder sequence configured.</Text></InlineStack>
-                   <Text variant="bodySm" tone="subdued">Reminders are sent at 20m, 10h, and 24h intervals.</Text>
-                   <Box paddingBlockStart="200">
-                    <Button variant="plain" onClick={openDashboard} icon={ChevronRightIcon}>Edit Sequence & Content</Button>
-                  </Box>
-                </BlockStack>
-              </Box>
-
-              <InlineStack align="space-between">
-                <Text tone="subdued">Performance: <b>{automations.abandoned_sent_count || 0}</b> Sent | <b>{automations.abandoned_click_count || 0}</b> Clicks</Text>
-              </InlineStack>
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-
-        {/* ── BACK IN STOCK ── */}
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <InlineStack gap="400" blockAlign="center">
-                  <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                    <Icon source={CheckIcon} tone="base" />
-                  </Box>
-                  <BlockStack gap="100">
+        {data && AUTOMATIONS.map((a) => {
+          const cfg = data.automations?.[a.key] || {};
+          const s = data.stats?.[a.key] || { sent: 0, clicks: 0 };
+          const on = !!cfg.enabled;
+          return (
+            <Layout.Section key={a.key}>
+              <Card>
+                <BlockStack gap="300">
+                  <InlineStack align="space-between" blockAlign="center" gap="300">
+                    <BlockStack gap="100">
+                      <InlineStack gap="200" blockAlign="center">
+                        <Text variant="headingMd" as="h3">{a.name}</Text>
+                        {statusBadge(cfg)}
+                      </InlineStack>
+                      <Text tone="subdued">{a.desc}</Text>
+                    </BlockStack>
                     <InlineStack gap="200">
-                      <Text variant="headingMd">Back-in-Stock Alert</Text>
-                      <Badge tone="info">Coming Soon</Badge>
+                      <Button onClick={openDashboard}>Edit</Button>
+                      <Button
+                        variant={on ? "secondary" : "primary"}
+                        loading={busyKey === a.key}
+                        onClick={() => (cfg.needs_review ? openDashboard() : submit({ key: a.key, enabled: String(!on) }, { method: "POST" }))}
+                      >
+                        {cfg.needs_review ? "Review" : on ? "Turn off" : "Turn on"}
+                      </Button>
                     </InlineStack>
-                    <Text tone="subdued">Notify subscribers when an out-of-stock product is restocked.</Text>
-                  </BlockStack>
-                </InlineStack>
-                <Button variant="secondary" disabled>Enable</Button>
-              </InlineStack>
-              <Divider />
-              <Box padding="400" background="bg-surface-secondary" borderRadius="200">
-                <BlockStack gap="200">
-                  <Text fontWeight="bold">Preview Message:</Text>
-                  <Text variant="bodySm">📦 "[Product Name]" is back in stock! Grab yours before it sells out again →</Text>
-                  <Text tone="subdued" variant="bodySm">Customers who viewed the product will be notified automatically.</Text>
+                  </InlineStack>
+                  <Box>
+                    <Text tone="subdued">Last 30 days: <b>{s.sent}</b> sent · <b>{s.clicks}</b> clicks</Text>
+                  </Box>
                 </BlockStack>
-              </Box>
-            </BlockStack>
-          </Card>
-        </Layout.Section>
+              </Card>
+            </Layout.Section>
+          );
+        })}
 
-        {/* ── PRICE DROP ── */}
         <Layout.Section>
           <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center">
-                <InlineStack gap="400" blockAlign="center">
-                  <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-                    <Icon source={ChevronRightIcon} tone="base" />
-                  </Box>
-                  <BlockStack gap="100">
-                    <InlineStack gap="200">
-                      <Text variant="headingMd">Price Drop Alert</Text>
-                      <Badge tone="info">Coming Soon</Badge>
-                    </InlineStack>
-                    <Text tone="subdued">Alert subscribers whenever the price of a product drops.</Text>
+            <BlockStack gap="300">
+              <Text variant="headingMd" as="h3">Coming next</Text>
+              {COMING_NEXT.map((c) => (
+                <InlineStack key={c.name} align="space-between" blockAlign="center">
+                  <BlockStack gap="050">
+                    <Text fontWeight="semibold">{c.name}</Text>
+                    <Text tone="subdued" variant="bodySm">{c.desc}</Text>
                   </BlockStack>
+                  <Badge tone="info">Next update</Badge>
                 </InlineStack>
-                <Button variant="secondary" disabled>Enable</Button>
-              </InlineStack>
-              <Divider />
-              <Box padding="400" background="bg-surface-secondary" borderRadius="200">
-                <BlockStack gap="200">
-                  <Text fontWeight="bold">Preview Message:</Text>
-                  <Text variant="bodySm">🔥 Price Drop! "[Product Name]" is now ₹999 (was ₹1,499). Limited time!</Text>
-                  <Text tone="subdued" variant="bodySm">Great for seasonal sales, clearances, and promotional pricing.</Text>
-                </BlockStack>
-              </Box>
+              ))}
             </BlockStack>
           </Card>
         </Layout.Section>

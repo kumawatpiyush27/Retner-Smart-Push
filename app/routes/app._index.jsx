@@ -3,7 +3,7 @@ import { useLoaderData, useSubmit } from "@remix-run/react";
 import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
-import jwt from "jsonwebtoken";
+import { backendFetch, dashboardUrl } from "../backend.server";
 import {
   Page,
   Layout,
@@ -64,16 +64,13 @@ export const loader = async ({ request }) => {
 
     if (isOnboarded) {
       try {
-        const statsRes = await fetch(`https://push-retner.vercel.app/my-store/stats?storeId=${shopHandle}`);
-        const statsData = await statsRes.json();
-        if (statsData) stats = statsData;
+        const statsRes = await backendFetch(session.shop, `/my-store/stats`);
+        if (statsRes.ok && statsRes.data) stats = statsRes.data;
       } catch (err) { console.log("Stats fetch error:", err); }
     }
   } catch (e) { console.log("DB/Stats Error", e); }
 
-  const secret = 'retner_sso_final_2025';
-  const token = jwt.sign({ shop: session.shop, timestamp: Date.now(), role: 'admin' }, secret, { expiresIn: "60m" });
-  const ssoUrl = `https://push-retner.vercel.app/store-admin?sso_token=${token}&shop=${session.shop}`;
+  const ssoUrl = dashboardUrl(session.shop);
 
   return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, ssoUrl, shopHandle };
 };
