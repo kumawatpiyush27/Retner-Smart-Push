@@ -29,4 +29,9 @@ model Session {
   locale        String?
   collaborator  Boolean?  @default(false)
   emailVerified Boolean?  @default(false)
+  // Expiring offline access tokens. Columns are added by
+  // prisma/sql/20261118_add_session_refresh_token.sql - never `db push` this
+  // schema: the database is shared and holds tables not modelled here.
+  refreshToken        String?
+  refreshTokenExpires DateTime?
 }

@@ -2,15 +2,16 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 
 export const action = async ({ request }) => {
-  const { shop, session, topic } = await authenticate.webhook(request);
+  const { shop, topic } = await authenticate.webhook(request);
 
   console.log(`Received ${topic} webhook for ${shop}`);
 
-  // Webhook requests can trigger multiple times and after an app has already been uninstalled.
-  // If this webhook already ran, the session may have been deleted previously.
-  if (session) {
-    await db.session.deleteMany({ where: { shop } });
-  }
+  // Always delete, even when `session` is undefined. With expiring offline
+  // tokens the library has to refresh an expired token before calling us, and
+  // Shopify has already revoked the refresh token on uninstall, so `session`
+  // comes back undefined even though rows still exist. deleteMany is
+  // idempotent, so repeated deliveries of this webhook are harmless.
+  await db.session.deleteMany({ where: { shop } });
 
   return new Response();
 };
