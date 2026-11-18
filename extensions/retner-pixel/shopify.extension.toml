@@ -1,0 +1,25 @@
+name = "retner-pixel"
+type = "web_pixel_extension"
+uid = "d4ca2d69-ad10-248b-683b-8962254c92dffa21208c"
+
+runtime_context = "strict"
+
+# Order detection for push automations: used to stop cart reminders after a
+# purchase, send the order thank-you push and measure recovered revenue.
+# It does not sell or share data.
+[customer_privacy]
+analytics = true
+marketing = true
+preferences = false
+sale_of_data = "disabled"
+
+[settings]
+type = "object"
+
+[settings.fields.accountID]
+name = "Account ID"
+description = "Retner store id"
+type = "single_line_text_field"
+validations =  [
+  { name = "min", value = "1" }
+]

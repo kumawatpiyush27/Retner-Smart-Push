@@ -11,7 +11,11 @@ const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
   apiSecretKey: process.env.SHOPIFY_API_SECRET || "",
   apiVersion: ApiVersion.January25,
-  scopes: process.env.SCOPES?.split(","),
+  // Required scopes are managed by Shopify from shopify.app.toml (currently
+  // none). Keep this in sync with the toml: it is sent as `scope` when we ask
+  // a merchant for optional scopes (e.g. order detection), so a stale env value
+  // would make merchants grant permissions the app does not need.
+  scopes: [],
   appUrl: process.env.SHOPIFY_APP_URL || "",
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),

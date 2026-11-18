@@ -12,40 +12,62 @@ import {
   Button,
   Banner,
   InlineGrid,
+  List,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
+import { PIXEL_SCOPES, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
 
 const AUTOMATIONS = [
   { key: "welcome", name: "Welcome notification", desc: "Thank new subscribers the moment they subscribe." },
   { key: "abandoned_cart", name: "Abandoned cart recovery", desc: "Up to 3 reminders with the product photo and a one-tap link that rebuilds the cart." },
   { key: "browse_abandonment", name: "Browse abandonment", desc: "Remind subscribers about a product they viewed but did not add to the cart." },
+  { key: "price_drop", name: "Price drop", desc: "Tell shoppers when a product they viewed gets cheaper." },
+  { key: "back_in_stock", name: "Back in stock", desc: "Tell shoppers when a sold-out product they viewed is available again." },
+  { key: "order_thank_you", name: "Order thank-you", desc: "Thank buyers after checkout. Needs instant order detection.", needsOrders: true },
   { key: "winback", name: "Win-back", desc: "Bring back subscribers who have not visited for a while." },
 ];
 
-const COMING_NEXT = [
-  { name: "Price drop", desc: "Alert shoppers when a product they viewed gets cheaper." },
-  { name: "Back in stock", desc: "Notify shoppers when a sold-out product is available again." },
-  { name: "Order thank-you", desc: "Thank buyers after checkout and stop cart reminders instantly." },
-  { name: "Shipping updates", desc: "Shipped, out for delivery and delivered notifications." },
-];
+function money(value, currency) {
+  try {
+    return new Intl.NumberFormat("en-IN", { style: "currency", currency: currency || "INR", maximumFractionDigits: 0 }).format(Number(value) || 0);
+  } catch {
+    return String(Math.round(Number(value) || 0));
+  }
+}
 
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
-  const res = await backendFetch(session.shop, "/my-store/automations");
+  const { admin, session, scopes } = await authenticate.admin(request);
+  const storeId = session.shop.split(".")[0];
+  const [res, orderDetection] = await Promise.all([
+    backendFetch(session.shop, "/my-store/automations"),
+    syncOrderDetection({ admin, scopes, storeId }).catch(() => ({ granted: false, active: false })),
+  ]);
   return json({
     data: res.ok && res.data.success ? res.data : null,
     error: res.ok ? null : "Could not load automations. Please refresh.",
     editUrl: dashboardUrl(session.shop, "automations"),
+    orderDetection,
   });
 };
 
 export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { admin, session, scopes } = await authenticate.admin(request);
+  const storeId = session.shop.split(".")[0];
   const form = await request.formData();
+
+  if (form.get("intent") === "enable_order_detection") {
+    await markOrderDetectionPending(storeId);
+    // Sends the merchant to Shopify's permission screen if not granted yet.
+    await scopes.request(PIXEL_SCOPES);
+    const status = await syncOrderDetection({ admin, scopes, storeId });
+    return json(status.active
+      ? { ok: true, message: "Instant order detection is on. Cart reminders now stop as soon as someone places an order." }
+      : { ok: false, message: `Could not turn on order detection${status.error ? ` (${status.error})` : ""}. Please try again.` });
+  }
+
   const key = String(form.get("key") || "");
   const enabled = form.get("enabled") === "true";
-
   const current = await backendFetch(session.shop, "/my-store/automations");
   const config = current.ok && current.data.automations ? current.data.automations[key] : null;
   if (!config) return json({ ok: false, message: "Could not load the automation. Please try again." });
@@ -70,14 +92,18 @@ function statusBadge(cfg) {
 }
 
 export default function AutomationsPage() {
-  const { data, error, editUrl } = useLoaderData();
+  const { data, error, editUrl, orderDetection } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
-  const busyKey = navigation.state === "submitting" ? navigation.formData?.get("key") : null;
+  const submitting = navigation.state === "submitting" ? navigation.formData : null;
+  const busyKey = submitting?.get("key");
+  const enablingOrders = submitting?.get("intent") === "enable_order_detection";
 
   const openDashboard = () => window.open(editUrl, "_blank");
   const health = data?.health || {};
+  const currency = data?.currency || "INR";
+  const totalRevenue = Object.values(data?.stats || {}).reduce((sum, s) => sum + (Number(s?.revenue) || 0), 0);
 
   return (
     <Page title="Automations" backAction={{ content: "Dashboard", url: "/app" }}
@@ -93,14 +119,43 @@ export default function AutomationsPage() {
           </BlockStack>
         </Layout.Section>
 
+        <Layout.Section>
+          <Card>
+            <BlockStack gap="300">
+              <InlineStack align="space-between" blockAlign="center" gap="300">
+                <BlockStack gap="100">
+                  <InlineStack gap="200" blockAlign="center">
+                    <Text variant="headingMd" as="h3">Instant order detection</Text>
+                    {orderDetection?.active ? <Badge tone="success">On</Badge> : <Badge tone="attention">Off</Badge>}
+                  </InlineStack>
+                  <Text tone="subdued">
+                    Adds Retner's checkout pixel so we know the moment a subscriber places an order.
+                  </Text>
+                </BlockStack>
+                {!orderDetection?.active && (
+                  <Button variant="primary" loading={enablingOrders}
+                    onClick={() => submit({ intent: "enable_order_detection" }, { method: "POST" })}>
+                    Turn on
+                  </Button>
+                )}
+              </InlineStack>
+              <List>
+                <List.Item>Cart reminders stop immediately after a purchase, so buyers are never reminded about items they already bought.</List.Item>
+                <List.Item>Enables the order thank-you notification and shows the revenue your notifications brought back.</List.Item>
+                <List.Item>Shopify will ask you to allow two permissions: "web pixels" and "customer events". No customer names, emails or addresses are collected.</List.Item>
+              </List>
+            </BlockStack>
+          </Card>
+        </Layout.Section>
+
         {data && (
           <Layout.Section>
             <Card>
               <InlineGrid columns={{ xs: 2, md: 4 }} gap="400">
                 <BlockStack gap="100"><Text tone="subdued">Subscribers</Text><Text variant="headingLg">{health.subscribers ?? 0}</Text></BlockStack>
                 <BlockStack gap="100"><Text tone="subdued">Open carts (7 days)</Text><Text variant="headingLg">{health.open_carts ?? 0}</Text></BlockStack>
-                <BlockStack gap="100"><Text tone="subdued">Product views (7 days)</Text><Text variant="headingLg">{health.product_views_7d ?? 0}</Text></BlockStack>
-                <BlockStack gap="100"><Text tone="subdued">Engine</Text><Text variant="headingLg">{health.engine_ok ? "Running" : "Starting"}</Text></BlockStack>
+                <BlockStack gap="100"><Text tone="subdued">Orders tracked (7 days)</Text><Text variant="headingLg">{health.orders_tracked_7d ?? 0}</Text></BlockStack>
+                <BlockStack gap="100"><Text tone="subdued">Revenue recovered (30 days)</Text><Text variant="headingLg">{money(totalRevenue, currency)}</Text></BlockStack>
               </InlineGrid>
             </Card>
           </Layout.Section>
@@ -133,8 +188,14 @@ export default function AutomationsPage() {
                       </Button>
                     </InlineStack>
                   </InlineStack>
+                  {a.needsOrders && on && !orderDetection?.active && (
+                    <Banner tone="warning">Turn on instant order detection above, otherwise no thank-you notifications can be sent.</Banner>
+                  )}
                   <Box>
-                    <Text tone="subdued">Last 30 days: <b>{s.sent}</b> sent · <b>{s.clicks}</b> clicks</Text>
+                    <Text tone="subdued">
+                      Last 30 days: <b>{s.sent}</b> sent · <b>{s.clicks}</b> clicks
+                      {s.revenue ? <> · <b>{money(s.revenue, currency)}</b> from {s.orders} order(s)</> : null}
+                    </Text>
                   </Box>
                 </BlockStack>
               </Card>
@@ -146,15 +207,13 @@ export default function AutomationsPage() {
           <Card>
             <BlockStack gap="300">
               <Text variant="headingMd" as="h3">Coming next</Text>
-              {COMING_NEXT.map((c) => (
-                <InlineStack key={c.name} align="space-between" blockAlign="center">
-                  <BlockStack gap="050">
-                    <Text fontWeight="semibold">{c.name}</Text>
-                    <Text tone="subdued" variant="bodySm">{c.desc}</Text>
-                  </BlockStack>
-                  <Badge tone="info">Next update</Badge>
-                </InlineStack>
-              ))}
+              <InlineStack align="space-between" blockAlign="center">
+                <BlockStack gap="050">
+                  <Text fontWeight="semibold">Shipping updates</Text>
+                  <Text tone="subdued" variant="bodySm">Shipped, out for delivery and delivered notifications.</Text>
+                </BlockStack>
+                <Badge tone="info">Needs Shopify approval</Badge>
+              </InlineStack>
             </BlockStack>
           </Card>
         </Layout.Section>

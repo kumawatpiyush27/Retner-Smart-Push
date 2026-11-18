@@ -4,6 +4,7 @@ import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, dashboardUrl } from "../backend.server";
+import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import {
   Page,
   Layout,
@@ -40,8 +41,11 @@ import { authenticate } from "../shopify.server";
 const prisma = new PrismaClient();
 
 export const loader = async ({ request }) => {
-  const { admin, session } = await authenticate.admin(request);
+  const { admin, session, scopes } = await authenticate.admin(request);
   const shopHandle = session.shop.split('.')[0];
+  // Finishes order-detection setup after the merchant granted permissions
+  // (Shopify returns them to this page). Cheap when nothing changed.
+  await syncOrderDetectionIfNeeded({ admin, scopes, storeId: shopHandle });
 
   const response = await admin.graphql(`{ shop { name } }`);
   const { data: { shop } } = await response.json();

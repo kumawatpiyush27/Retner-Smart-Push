@@ -193,6 +193,105 @@ export async function ingestEvent(db, { storeId, body }) {
   return { ok: true, status: 200 };
 }
 
+// ---------------------------------------------------------------- orders
+// Sent by the Retner web pixel on checkout_completed (see extensions/retner-pixel).
+
+const ATTRIBUTION_DAYS = 7;
+
+// "gid://shopify/Product/123" or "123" -> "123"
+function numericId(v) {
+  const m = String(v ?? "").match(/(\d{1,20})$/);
+  return m ? m[1] : null;
+}
+
+export function validateOrderEvent(body) {
+  if (!body || typeof body !== "object" || body.event !== "order") return null;
+  const shop = typeof body.shop === "string" ? body.shop.toLowerCase() : "";
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
+  const orderId = numericId(body.orderId);
+  if (!orderId) return null;
+  const endpoint = isValidPushEndpoint(body.endpoint) ? body.endpoint : null;
+  const cartToken = normalizeCartToken(body.cartToken);
+  if (!endpoint && !cartToken) return null;
+  const total = Number(body.total);
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 50).map((i) => ({
+    variant_id: numericId(i && i.variant_id),
+    product_id: numericId(i && i.product_id),
+    quantity: int(i && i.quantity, 1, 9999) || 1,
+    title: str(i && i.title, 150),
+  })).filter((i) => i.product_id || i.variant_id);
+  return {
+    shop,
+    storeId: shop.split(".")[0],
+    orderId,
+    endpoint,
+    cartToken,
+    checkoutToken: str(body.checkoutToken, 120) || null,
+    total: Number.isFinite(total) && total >= 0 && total < 1e10 ? Math.round(total * 100) / 100 : 0,
+    currency: /^[A-Z]{3}$/.test(body.currency || "") ? body.currency : null,
+    items,
+  };
+}
+
+// Records an order, stops reminders for that shopper and attributes the
+// order to the last automated push they clicked (within 7 days).
+// Returns { ok, status }.
+export async function ingestOrder(db, body) {
+  const ev = validateOrderEvent(body);
+  if (!ev) return { ok: false, status: 400 };
+
+  const installed = await db.query(`SELECT 1 FROM "Session" WHERE shop = $1 LIMIT 1`, [ev.shop]);
+  if (!installed.length) return { ok: false, status: 404 };
+
+  // Which subscriber placed the order: their push endpoint, or their cart.
+  let endpoint = null;
+  if (ev.endpoint) {
+    const r = await db.query(`SELECT endpoint FROM subscriptions WHERE endpoint = $1 AND store_id = $2`, [ev.endpoint, ev.storeId]);
+    if (r.length) endpoint = r[0].endpoint;
+  }
+  if (!endpoint && ev.cartToken) {
+    const r = await db.query(
+      `SELECT endpoint FROM push_carts WHERE store_id = $1 AND cart_token = $2 ORDER BY updated_at DESC LIMIT 1`,
+      [ev.storeId, ev.cartToken]
+    );
+    if (r.length) endpoint = r[0].endpoint;
+  }
+  if (!endpoint) return { ok: true, status: 202 }; // not a push subscriber: nothing to store
+
+  const clicked = await db.query(
+    `SELECT id, automation FROM push_automation_log
+     WHERE endpoint = $1 AND store_id = $2 AND automation <> 'test' AND clicked_at >= NOW() - ($3 || ' days')::interval
+     ORDER BY clicked_at DESC LIMIT 1`,
+    [endpoint, ev.storeId, String(ATTRIBUTION_DAYS)]
+  );
+  const attribution = clicked[0] || null;
+
+  const inserted = await db.query(
+    `INSERT INTO push_orders (store_id, order_id, endpoint, checkout_token, cart_token, total_price, currency, items, attributed_automation, attributed_log_id)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8::jsonb, $9, $10)
+     ON CONFLICT (store_id, order_id) DO NOTHING
+     RETURNING id`,
+    [ev.storeId, ev.orderId, endpoint, ev.checkoutToken, ev.cartToken, ev.total, ev.currency, JSON.stringify(ev.items),
+     attribution ? attribution.automation : null, attribution ? attribution.id : null]
+  );
+  if (!inserted.length) return { ok: true, status: 200 }; // already recorded
+
+  await db.run(
+    `UPDATE push_carts SET status = 'purchased'
+     WHERE store_id = $1 AND status = 'active' AND (endpoint = $2 OR cart_token = $3)`,
+    [ev.storeId, endpoint, ev.cartToken]
+  );
+  const productIds = ev.items.map((i) => i.product_id).filter(Boolean);
+  if (productIds.length) {
+    await db.run(
+      `UPDATE push_product_views SET notified_at = COALESCE(notified_at, NOW()) WHERE endpoint = $1 AND product_id = ANY($2::text[])`,
+      [endpoint, productIds]
+    );
+  }
+  await db.run(`UPDATE subscriptions SET last_seen_at = NOW() WHERE endpoint = $1`, [endpoint]);
+  return { ok: true, status: 201 };
+}
+
 // Prisma adapter for production.
 export function prismaDb(prisma) {
   return {
