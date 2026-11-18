@@ -188,6 +188,57 @@
         }).catch(function () {});
     }
 
+    // ------------------------------------------------- GoKwik purchases
+    // GoKwik checkout runs in an iframe on this page and posts
+    // { type: "orderSuccess", response } to us when an order is placed. It does
+    // not empty the Shopify cart, so we must tell Retner about the purchase or
+    // the buyer would get "you left something in your cart" reminders.
+    function reportGokwikPurchase(r) {
+        if (!r || typeof r !== 'object') return;
+        var orderId = r.moid || r.orderName;
+        if (!orderId) return;
+        var key = 'retnerPurchase:' + orderId;
+        try { if (window.sessionStorage.getItem(key)) return; } catch (e) {}
+        var cart = r.cart || {};
+        var total = Number(r.finalPayablePrice);
+        if (!isFinite(total) || total <= 0) total = Number(cart.original_total_price) / 100;
+        getEndpoint().then(function (endpoint) {
+            if (!endpoint) return;
+            return post('/track', {
+                event: 'purchase',
+                provider: 'gokwik',
+                endpoint: endpoint,
+                storeDomain: window.location.hostname,
+                cartToken: cart.token || readCartCookie(),
+                order: {
+                    id: String(orderId),
+                    total: isFinite(total) ? total : 0,
+                    currency: 'INR',
+                    items: (cart.items || []).slice(0, 50).map(function (i) {
+                        return { product_id: i.product_id, variant_id: i.variant_id || i.id, quantity: i.quantity, title: i.product_title || i.title };
+                    })
+                }
+            }).then(function (res) {
+                if (res && res.ok) {
+                    try { window.sessionStorage.setItem(key, '1'); } catch (e) {}
+                    store('retnerCartSig', null);
+                }
+            });
+        }).catch(function () {});
+    }
+
+    function installCheckoutListeners() {
+        if (typeof window.addEventListener !== 'function') return;
+        window.addEventListener('message', function (e) {
+            try {
+                var host = new URL(e.origin).hostname;
+                if (!/(^|\.)gokwik\.co$/i.test(host)) return;
+                var d = e.data;
+                if (d && d.type === 'orderSuccess' && d.response) reportGokwikPurchase(d.response);
+            } catch (err) {}
+        });
+    }
+
     // Only requests that change the cart (not reads like /cart.js).
     var CART_WRITE = /\/cart\/(add|change|update|clear)(\.js)?(\?|$)/i;
 
@@ -295,6 +346,7 @@
     // ------------------------------------------------------------- start
     function start() {
         installCartListeners();
+        installCheckoutListeners();
         getEndpoint().then(function (endpoint) {
             if (!endpoint) return;
             trackVisit();

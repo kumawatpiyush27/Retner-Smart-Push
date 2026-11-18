@@ -23,6 +23,18 @@ export function dashboardUrl(shop, view) {
   return `${BACKEND_URL}/store-admin?${params.toString()}`;
 }
 
+// Uploads image bytes to the backend's media store; returns { ok, status, data: { success, url } }.
+export async function backendUpload(shop, bytes, contentType, purpose) {
+  const res = await fetch(`${BACKEND_URL}/my-store/media?purpose=${encodeURIComponent(purpose || "")}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${appToken(shop)}`, "Content-Type": contentType },
+    body: bytes,
+  });
+  let data = {};
+  try { data = await res.json(); } catch { data = {}; }
+  return { ok: res.ok, status: res.status, data };
+}
+
 export async function backendFetch(shop, path, { method = "GET", body } = {}) {
   const res = await fetch(`${BACKEND_URL}${path}`, {
     method,

@@ -118,6 +118,8 @@ export function validateEvent(body) {
 
   if (body.event === "visit") return { ...base, event: "visit" };
 
+  if (body.event === "purchase") return validatePurchaseEvent(body) ? { ...base, event: "purchase" } : null;
+
   if (body.event === "link") {
     const token = normalizeCartToken(body.cartToken);
     return { ...base, event: "link", cartToken: token, customerId: str(body.customerId, 40) || null };
@@ -134,6 +136,8 @@ export async function ingestEvent(db, { storeId, body }) {
   const subs = await db.query(`SELECT store_id FROM subscriptions WHERE endpoint = $1`, [ev.endpoint]);
   if (!subs.length || subs[0].store_id !== storeId) return { ok: false, status: 404 };
 
+  if (ev.event === "purchase") return ingestPurchase(db, storeId, body);
+
   if (ev.event === "cart") {
     const { token, itemCount, total, currency, items } = ev.cart;
     if (itemCount === 0 || !items.length) {
@@ -149,8 +153,10 @@ export async function ingestEvent(db, { storeId, body }) {
            total_price = EXCLUDED.total_price,
            currency = EXCLUDED.currency,
            items = EXCLUDED.items,
-           updated_at = NOW(),
-           status = 'active'`,
+           -- Some checkouts (e.g. GoKwik) leave the cart filled after the order.
+           -- A purchased cart stays purchased until its contents change.
+           updated_at = CASE WHEN push_carts.status = 'purchased' AND push_carts.items = EXCLUDED.items THEN push_carts.updated_at ELSE NOW() END,
+           status = CASE WHEN push_carts.status = 'purchased' AND push_carts.items = EXCLUDED.items THEN 'purchased' ELSE 'active' END`,
         [storeId, ev.endpoint, token, ev.storeDomain, itemCount, total, currency, JSON.stringify(items)]
       );
       // A new cart token means the previous cart was checked out or replaced.
@@ -194,9 +200,16 @@ export async function ingestEvent(db, { storeId, body }) {
 }
 
 // ---------------------------------------------------------------- orders
-// Sent by the Retner web pixel on checkout_completed (see extensions/retner-pixel).
+// Orders come from two places:
+//  - the Retner web pixel (POST /pixel): Shopify checkout_completed, and
+//    GoKwik's "gokwik_purchase_event" when the store uses GoKwik checkout;
+//  - the storefront script (POST /apps/push/track, event "purchase"): GoKwik's
+//    orderSuccess message, which works even without the pixel.
+// GoKwik does not empty the Shopify cart after an order, so detecting the
+// purchase is what stops cart reminders for those buyers.
 
 const ATTRIBUTION_DAYS = 7;
+const SOURCES = new Set(["shopify_checkout", "gokwik"]);
 
 // "gid://shopify/Product/123" or "123" -> "123"
 function numericId(v) {
@@ -204,38 +217,114 @@ function numericId(v) {
   return m ? m[1] : null;
 }
 
+// Shopify orders use their numeric id; other checkouts get a prefix so ids
+// from different systems can never collide.
+function orderKey(source, id) {
+  if (source === "gokwik") {
+    const s = String(id ?? "").trim();
+    return /^[A-Za-z0-9_#.-]{1,64}$/.test(s) ? `gk:${s}` : null;
+  }
+  return numericId(id);
+}
+
+function cleanOrderItems(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 50).map((i) => ({
+    variant_id: numericId(i && (i.variant_id ?? i.variantId)),
+    product_id: numericId(i && (i.product_id ?? i.productId)),
+    quantity: int(i && i.quantity, 1, 9999) || 1,
+    title: str(i && (i.product_title || i.title), 150),
+  })).filter((i) => i.product_id || i.variant_id);
+}
+
+function money(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n < 1e10 ? Math.round(n * 100) / 100 : 0;
+}
+
 export function validateOrderEvent(body) {
   if (!body || typeof body !== "object" || body.event !== "order") return null;
   const shop = typeof body.shop === "string" ? body.shop.toLowerCase() : "";
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
-  const orderId = numericId(body.orderId);
+  const source = SOURCES.has(body.source) ? body.source : "shopify_checkout";
+  const orderId = orderKey(source, body.orderId);
   if (!orderId) return null;
   const endpoint = isValidPushEndpoint(body.endpoint) ? body.endpoint : null;
   const cartToken = normalizeCartToken(body.cartToken);
   if (!endpoint && !cartToken) return null;
-  const total = Number(body.total);
-  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 50).map((i) => ({
-    variant_id: numericId(i && i.variant_id),
-    product_id: numericId(i && i.product_id),
-    quantity: int(i && i.quantity, 1, 9999) || 1,
-    title: str(i && i.title, 150),
-  })).filter((i) => i.product_id || i.variant_id);
   return {
     shop,
     storeId: shop.split(".")[0],
+    source,
     orderId,
     endpoint,
     cartToken,
     checkoutToken: str(body.checkoutToken, 120) || null,
-    total: Number.isFinite(total) && total >= 0 && total < 1e10 ? Math.round(total * 100) / 100 : 0,
+    total: money(body.total),
     currency: /^[A-Z]{3}$/.test(body.currency || "") ? body.currency : null,
-    items,
+    items: cleanOrderItems(body.items),
   };
 }
 
-// Records an order, stops reminders for that shopper and attributes the
-// order to the last automated push they clicked (within 7 days).
-// Returns { ok, status }.
+// Storefront "purchase" event (GoKwik orderSuccess), already proxy-verified.
+export function validatePurchaseEvent(body) {
+  if (!body || typeof body !== "object" || body.event !== "purchase") return null;
+  if (!isValidPushEndpoint(body.endpoint)) return null;
+  const source = SOURCES.has(body.provider) ? body.provider : null;
+  if (!source) return null;
+  const order = body.order || {};
+  const orderId = orderKey(source, order.id);
+  if (!orderId) return null;
+  return {
+    endpoint: body.endpoint,
+    source,
+    orderId,
+    cartToken: normalizeCartToken(body.cartToken),
+    checkoutToken: null,
+    total: money(order.total),
+    currency: /^[A-Z]{3}$/.test(order.currency || "") ? order.currency : null,
+    items: cleanOrderItems(order.items),
+  };
+}
+
+// Stores the order for a known subscriber, stops cart reminders, closes
+// browse reminders for the bought products and attributes the order to the
+// last automated push the subscriber clicked (within 7 days).
+async function recordOrder(db, { storeId, endpoint, source, orderId, cartToken, checkoutToken, total, currency, items }) {
+  const clicked = await db.query(
+    `SELECT id, automation FROM push_automation_log
+     WHERE endpoint = $1 AND store_id = $2 AND automation <> 'test' AND clicked_at >= NOW() - ($3 || ' days')::interval
+     ORDER BY clicked_at DESC LIMIT 1`,
+    [endpoint, storeId, String(ATTRIBUTION_DAYS)]
+  );
+  const attribution = clicked[0] || null;
+
+  const inserted = await db.query(
+    `INSERT INTO push_orders (store_id, order_id, endpoint, checkout_token, cart_token, total_price, currency, items, attributed_automation, attributed_log_id, source)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8::jsonb, $9, $10, $11)
+     ON CONFLICT (store_id, order_id) DO NOTHING
+     RETURNING id`,
+    [storeId, orderId, endpoint, checkoutToken, cartToken, total, currency, JSON.stringify(items),
+     attribution ? attribution.automation : null, attribution ? attribution.id : null, source]
+  );
+  if (!inserted.length) return { ok: true, status: 200 }; // already recorded
+
+  await db.run(
+    `UPDATE push_carts SET status = 'purchased', purchased_at = NOW()
+     WHERE store_id = $1 AND status = 'active' AND (endpoint = $2 OR cart_token = $3)`,
+    [storeId, endpoint, cartToken]
+  );
+  const productIds = items.map((i) => i.product_id).filter(Boolean);
+  if (productIds.length) {
+    await db.run(
+      `UPDATE push_product_views SET notified_at = COALESCE(notified_at, NOW()) WHERE endpoint = $1 AND product_id = ANY($2::text[])`,
+      [endpoint, productIds]
+    );
+  }
+  await db.run(`UPDATE subscriptions SET last_seen_at = NOW() WHERE endpoint = $1`, [endpoint]);
+  return { ok: true, status: 201 };
+}
+
+// From the web pixel. Returns { ok, status }.
 export async function ingestOrder(db, body) {
   const ev = validateOrderEvent(body);
   if (!ev) return { ok: false, status: 400 };
@@ -257,39 +346,14 @@ export async function ingestOrder(db, body) {
     if (r.length) endpoint = r[0].endpoint;
   }
   if (!endpoint) return { ok: true, status: 202 }; // not a push subscriber: nothing to store
+  return recordOrder(db, { ...ev, endpoint });
+}
 
-  const clicked = await db.query(
-    `SELECT id, automation FROM push_automation_log
-     WHERE endpoint = $1 AND store_id = $2 AND automation <> 'test' AND clicked_at >= NOW() - ($3 || ' days')::interval
-     ORDER BY clicked_at DESC LIMIT 1`,
-    [endpoint, ev.storeId, String(ATTRIBUTION_DAYS)]
-  );
-  const attribution = clicked[0] || null;
-
-  const inserted = await db.query(
-    `INSERT INTO push_orders (store_id, order_id, endpoint, checkout_token, cart_token, total_price, currency, items, attributed_automation, attributed_log_id)
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8::jsonb, $9, $10)
-     ON CONFLICT (store_id, order_id) DO NOTHING
-     RETURNING id`,
-    [ev.storeId, ev.orderId, endpoint, ev.checkoutToken, ev.cartToken, ev.total, ev.currency, JSON.stringify(ev.items),
-     attribution ? attribution.automation : null, attribution ? attribution.id : null]
-  );
-  if (!inserted.length) return { ok: true, status: 200 }; // already recorded
-
-  await db.run(
-    `UPDATE push_carts SET status = 'purchased'
-     WHERE store_id = $1 AND status = 'active' AND (endpoint = $2 OR cart_token = $3)`,
-    [ev.storeId, endpoint, ev.cartToken]
-  );
-  const productIds = ev.items.map((i) => i.product_id).filter(Boolean);
-  if (productIds.length) {
-    await db.run(
-      `UPDATE push_product_views SET notified_at = COALESCE(notified_at, NOW()) WHERE endpoint = $1 AND product_id = ANY($2::text[])`,
-      [endpoint, productIds]
-    );
-  }
-  await db.run(`UPDATE subscriptions SET last_seen_at = NOW() WHERE endpoint = $1`, [endpoint]);
-  return { ok: true, status: 201 };
+// From the storefront script through the app proxy (subscriber already verified).
+export async function ingestPurchase(db, storeId, body) {
+  const ev = validatePurchaseEvent(body);
+  if (!ev) return { ok: false, status: 400 };
+  return recordOrder(db, { ...ev, storeId });
 }
 
 // Prisma adapter for production.

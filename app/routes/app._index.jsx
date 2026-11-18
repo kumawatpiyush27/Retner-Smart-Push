@@ -54,6 +54,7 @@ export const loader = async ({ request }) => {
   let isOnboarded = false;
   let savedLogo = "";
   let stats = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
+  let automationData = null;
 
   try {
     await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
@@ -68,15 +69,19 @@ export const loader = async ({ request }) => {
 
     if (isOnboarded) {
       try {
-        const statsRes = await backendFetch(session.shop, `/my-store/stats`);
+        const [statsRes, autoRes] = await Promise.all([
+          backendFetch(session.shop, `/my-store/stats`),
+          backendFetch(session.shop, `/my-store/automations`),
+        ]);
         if (statsRes.ok && statsRes.data) stats = statsRes.data;
+        if (autoRes.ok && autoRes.data && autoRes.data.success) automationData = autoRes.data;
       } catch (err) { console.log("Stats fetch error:", err); }
     }
   } catch (e) { console.log("DB/Stats Error", e); }
 
   const ssoUrl = dashboardUrl(session.shop);
 
-  return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, ssoUrl, shopHandle };
+  return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, ssoUrl, shopHandle, automationData };
 };
 
 export const action = async ({ request }) => {
@@ -101,7 +106,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopName, shopDomain, extensionId, isOnboarded, savedLogo, stats, ssoUrl, shopHandle } = useLoaderData();
+  const { shopDomain, extensionId, isOnboarded, savedLogo, stats, ssoUrl, automationData } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -125,8 +130,17 @@ export default function Index() {
       ? ((stats.totalClicks / stats.totalImpressions) * 100).toFixed(2)
       : '0.00';
 
-    // Simulated growth sparkline data (last 7 days approximation)
-    const sparkMax = Math.max(stats.subscribers, 1);
+    const health = automationData?.health || {};
+    const autos = automationData?.automations || {};
+    const AUTOMATION_LABELS = [
+      ["welcome", "Welcome notification"],
+      ["abandoned_cart", "Cart recovery"],
+      ["browse_abandonment", "Browse abandonment"],
+      ["price_drop", "Price drop"],
+      ["back_in_stock", "Back in stock"],
+      ["order_thank_you", "Order thank-you"],
+      ["winback", "Win-back"],
+    ];
 
     return (
       <Page>
@@ -148,7 +162,7 @@ export default function Index() {
                         <Icon source={StoreIcon} tone="base" />
                       </InlineStack>
                       <Text variant="heading2xl">{stats.subscribers || 0}</Text>
-                      <Text tone="success" variant="bodySm">↑ Growing</Text>
+                      <Text tone={health.new_subscribers_7d ? "success" : "subdued"} variant="bodySm">{health.new_subscribers_7d ? `+${health.new_subscribers_7d} this week` : "No new subscribers this week"}</Text>
                     </BlockStack>
                   </Card>
                   <Card>
@@ -252,37 +266,28 @@ export default function Index() {
                 {/* Automation Status */}
                 <Card>
                   <BlockStack gap="300">
-                    <Text variant="headingMd">Automation Health</Text>
+                    <Text variant="headingMd">Automations</Text>
                     <Divider />
-                    <InlineStack align="space-between">
-                      <InlineStack gap="200">
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', marginTop: 4 }} />
-                        <Text variant="bodySm">Welcome Notification</Text>
+                    {automationData ? AUTOMATION_LABELS.map(([key, label]) => {
+                      const cfg = autos[key] || {};
+                      const state = cfg.needs_review ? "review" : cfg.enabled ? "on" : "off";
+                      return (
+                        <InlineStack key={key} align="space-between" blockAlign="center">
+                          <InlineStack gap="200" blockAlign="center">
+                            <div style={{ width: 8, height: 8, borderRadius: '50%', background: state === "on" ? '#22c55e' : state === "review" ? '#f59e0b' : '#d1d5db' }} />
+                            <Text variant="bodySm">{label}</Text>
+                          </InlineStack>
+                          {state === "on" ? <Badge tone="success">On</Badge> : state === "review" ? <Badge tone="warning">Review</Badge> : <Badge>Off</Badge>}
+                        </InlineStack>
+                      );
+                    }) : <Text tone="subdued" variant="bodySm">Could not load automation status.</Text>}
+                    {automationData && (
+                      <InlineStack align="space-between">
+                        <Text variant="bodySm" tone="subdued">Order detection</Text>
+                        {health.order_detection ? <Badge tone="success">On</Badge> : <Badge tone="attention">Off</Badge>}
                       </InlineStack>
-                      <Badge tone="success">Active</Badge>
-                    </InlineStack>
-                    <InlineStack align="space-between">
-                      <InlineStack gap="200">
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', marginTop: 4 }} />
-                        <Text variant="bodySm">Cart Recovery (3-step)</Text>
-                      </InlineStack>
-                      <Badge tone="success">Active</Badge>
-                    </InlineStack>
-                    <Button variant="plain" onClick={openAutomations}>Configure →</Button>
-                  </BlockStack>
-                </Card>
-
-                {/* Revenue Tip */}
-                <Card>
-                  <BlockStack gap="200">
-                    <InlineStack gap="200">
-                      <Icon source={MoneyIcon} tone="success" />
-                      <Text variant="headingSm" tone="success">Revenue Tip</Text>
-                    </InlineStack>
-                    <Text tone="subdued" variant="bodySm">
-                      Stores with Flash Sale campaigns see <b>3x more revenue</b> per notification than regular campaigns.
-                    </Text>
-                    <Button variant="plain" onClick={openDashboard}>Try Flash Sale →</Button>
+                    )}
+                    <Button variant="plain" onClick={openAutomations}>Manage automations →</Button>
                   </BlockStack>
                 </Card>
                 {/* Review Collector */}
@@ -352,13 +357,15 @@ export default function Index() {
             </Layout.Section>
           </Layout>
 
-          {/* ── TIPS BANNER ── */}
-          <Banner tone="info">
-            <p>
-              <b>Pro Tip:</b> Enable <b>Abandoned Cart Recovery</b> to automatically recover lost sales. Stores using it recover an average of 15% of abandoned checkouts.
-              {" "}<Button variant="plain" onClick={openAutomations}>Enable Now →</Button>
-            </p>
-          </Banner>
+          {/* ── TIP (only when cart recovery is off) ── */}
+          {automationData && !autos.abandoned_cart?.enabled && (
+            <Banner tone="info">
+              <p>
+                <b>Tip:</b> Turn on <b>Cart recovery</b> to remind subscribers about items they left in their cart.
+                {" "}<Button variant="plain" onClick={openAutomations}>Set it up →</Button>
+              </p>
+            </Banner>
+          )}
         </BlockStack>
       </Page>
     );
