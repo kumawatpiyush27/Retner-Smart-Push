@@ -1,0 +1,202 @@
+// Storefront events coming through the app proxy (/apps/push/track):
+//   cart          -> push_carts (abandoned cart recovery)
+//   product_view  -> push_product_views (browse abandonment)
+//   visit         -> subscriptions.last_seen_at (win-back)
+//   link          -> legacy cart token link from old storefront scripts
+//
+// `db` is { query(sql, params) -> rows, run(sql, params) -> count } so the same
+// code runs on Prisma (production) and on a plain pg client (tests).
+// Nothing here deletes rows.
+
+const PUSH_HOSTS = [
+  /(^|\.)fcm\.googleapis\.com$/i,
+  /(^|\.)android\.googleapis\.com$/i,
+  /(^|\.)push\.services\.mozilla\.com$/i,
+  /(^|\.)notify\.windows\.com$/i,
+  /(^|\.)push\.apple\.com$/i,
+];
+
+export function isValidPushEndpoint(endpoint) {
+  if (typeof endpoint !== "string" || endpoint.length > 1000) return false;
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === "https:" && PUSH_HOSTS.some((re) => re.test(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeCartToken(t) {
+  if (typeof t !== "string") return null;
+  const s = t.split("?")[0].trim();
+  return /^[A-Za-z0-9_\-:.]{6,200}$/.test(s) ? s : null;
+}
+
+function str(v, max) {
+  if (v === undefined || v === null) return "";
+  return String(v).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+}
+
+function int(v, min, max) {
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : null;
+}
+
+function imageUrl(v) {
+  if (typeof v !== "string" || !v) return "";
+  const url = v.startsWith("//") ? `https:${v}` : v;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && url.length <= 500 ? url : "";
+  } catch {
+    return "";
+  }
+}
+
+function path(v) {
+  if (typeof v !== "string" || !v.startsWith("/") || v.startsWith("//") || v.length > 300) return "";
+  return v.split("#")[0];
+}
+
+function hostname(v) {
+  return typeof v === "string" && /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(v)
+    ? v.toLowerCase()
+    : null;
+}
+
+function cleanItem(i) {
+  if (!i || typeof i !== "object") return null;
+  const variant_id = int(i.variant_id, 1, Number.MAX_SAFE_INTEGER);
+  if (!variant_id) return null;
+  return {
+    variant_id,
+    product_id: int(i.product_id, 1, Number.MAX_SAFE_INTEGER),
+    quantity: int(i.quantity, 1, 999) || 1,
+    title: str(i.title, 150),
+    product_title: str(i.product_title || i.title, 150),
+    image: imageUrl(i.image),
+    url: path(i.url),
+    price: int(i.price, 0, 1e12),
+  };
+}
+
+// Returns a normalized event or null when the payload is not acceptable.
+export function validateEvent(body) {
+  if (!body || typeof body !== "object") return null;
+  const endpoint = body.endpoint;
+  if (!isValidPushEndpoint(endpoint)) return null;
+  const base = { endpoint, storeDomain: hostname(body.storeDomain) };
+
+  if (body.event === "cart") {
+    const c = body.cart || {};
+    const token = normalizeCartToken(c.token);
+    if (!token) return null;
+    const items = (Array.isArray(c.items) ? c.items : []).slice(0, 20).map(cleanItem).filter(Boolean);
+    const itemCount = int(c.item_count, 0, 10000) ?? items.reduce((n, i) => n + i.quantity, 0);
+    const totalCents = int(c.total_price, 0, 1e12) ?? 0;
+    const currency = /^[A-Z]{3}$/.test(c.currency || "") ? c.currency : null;
+    return { ...base, event: "cart", cart: { token, itemCount, total: totalCents / 100, currency, items } };
+  }
+
+  if (body.event === "product_view") {
+    const p = body.product || {};
+    const id = int(p.id, 1, Number.MAX_SAFE_INTEGER);
+    if (!id) return null;
+    return {
+      ...base,
+      event: "product_view",
+      product: {
+        id: String(id),
+        title: str(p.title, 150),
+        url: path(p.url),
+        image: imageUrl(p.image),
+        price: int(p.price, 0, 1e12),
+        variant_id: int(p.variant_id, 1, Number.MAX_SAFE_INTEGER),
+      },
+    };
+  }
+
+  if (body.event === "visit") return { ...base, event: "visit" };
+
+  if (body.event === "link") {
+    const token = normalizeCartToken(body.cartToken);
+    return { ...base, event: "link", cartToken: token, customerId: str(body.customerId, 40) || null };
+  }
+  return null;
+}
+
+// Writes one event. Returns { ok, status }.
+export async function ingestEvent(db, { storeId, body }) {
+  const ev = validateEvent(body);
+  if (!ev) return { ok: false, status: 400 };
+
+  // Only real subscribers of this store can be tracked.
+  const subs = await db.query(`SELECT store_id FROM subscriptions WHERE endpoint = $1`, [ev.endpoint]);
+  if (!subs.length || subs[0].store_id !== storeId) return { ok: false, status: 404 };
+
+  if (ev.event === "cart") {
+    const { token, itemCount, total, currency, items } = ev.cart;
+    if (itemCount === 0 || !items.length) {
+      // Cart emptied (or order placed): stop reminders for this subscriber.
+      await db.run(`UPDATE push_carts SET status = 'empty', updated_at = NOW() WHERE endpoint = $1 AND status = 'active'`, [ev.endpoint]);
+    } else {
+      await db.run(
+        `INSERT INTO push_carts (store_id, endpoint, cart_token, store_domain, item_count, total_price, currency, items)
+         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8::jsonb)
+         ON CONFLICT (endpoint, cart_token) DO UPDATE SET
+           store_domain = COALESCE(EXCLUDED.store_domain, push_carts.store_domain),
+           item_count = EXCLUDED.item_count,
+           total_price = EXCLUDED.total_price,
+           currency = EXCLUDED.currency,
+           items = EXCLUDED.items,
+           updated_at = NOW(),
+           status = 'active'`,
+        [storeId, ev.endpoint, token, ev.storeDomain, itemCount, total, currency, JSON.stringify(items)]
+      );
+      // A new cart token means the previous cart was checked out or replaced.
+      await db.run(
+        `UPDATE push_carts SET status = 'superseded' WHERE endpoint = $1 AND cart_token <> $2 AND status = 'active'`,
+        [ev.endpoint, token]
+      );
+    }
+    await db.run(`UPDATE subscriptions SET cart_token = $2, last_seen_at = NOW() WHERE endpoint = $1`, [ev.endpoint, token]);
+    return { ok: true, status: 200 };
+  }
+
+  if (ev.event === "product_view") {
+    const p = ev.product;
+    await db.run(
+      `INSERT INTO push_product_views (store_id, endpoint, product_id, store_domain, product)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (endpoint, product_id) DO UPDATE SET
+         product = EXCLUDED.product,
+         store_domain = COALESCE(EXCLUDED.store_domain, push_product_views.store_domain),
+         viewed_at = NOW(),
+         view_count = push_product_views.view_count + 1,
+         notified_at = CASE WHEN push_product_views.notified_at < NOW() - INTERVAL '7 days' THEN NULL ELSE push_product_views.notified_at END`,
+      [storeId, ev.endpoint, p.id, ev.storeDomain, JSON.stringify(p)]
+    );
+    await db.run(`UPDATE subscriptions SET last_seen_at = NOW() WHERE endpoint = $1`, [ev.endpoint]);
+    return { ok: true, status: 200 };
+  }
+
+  if (ev.event === "link") {
+    await db.run(
+      `UPDATE subscriptions SET cart_token = COALESCE($2, cart_token), customer_id = COALESCE($3, customer_id), last_seen_at = NOW() WHERE endpoint = $1`,
+      [ev.endpoint, ev.cartToken, ev.customerId]
+    );
+    return { ok: true, status: 200 };
+  }
+
+  // visit
+  await db.run(`UPDATE subscriptions SET last_seen_at = NOW() WHERE endpoint = $1`, [ev.endpoint]);
+  return { ok: true, status: 200 };
+}
+
+// Prisma adapter for production.
+export function prismaDb(prisma) {
+  return {
+    query: (sql, params = []) => prisma.$queryRawUnsafe(sql, ...params),
+    run: (sql, params = []) => prisma.$executeRawUnsafe(sql, ...params),
+  };
+}
