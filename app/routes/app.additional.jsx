@@ -16,7 +16,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
-import { PIXEL_SCOPES, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
+import { PIXEL_SCOPES, disableOrderDetection, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
 
 const AUTOMATIONS = [
   { key: "welcome", name: "Welcome notification", desc: "Thank new subscribers the moment they subscribe." },
@@ -60,10 +60,17 @@ export const action = async ({ request }) => {
     await markOrderDetectionPending(storeId);
     // Sends the merchant to Shopify's permission screen if not granted yet.
     await scopes.request(PIXEL_SCOPES);
-    const status = await syncOrderDetection({ admin, scopes, storeId });
+    const status = await syncOrderDetection({ admin, scopes, storeId, enable: true });
     return json(status.active
       ? { ok: true, message: "Instant order detection is on. Cart reminders now stop as soon as someone places an order." }
       : { ok: false, message: `Could not turn on order detection${status.error ? ` (${status.error})` : ""}. Please try again.` });
+  }
+
+  if (form.get("intent") === "disable_order_detection") {
+    const r = await disableOrderDetection({ admin, storeId });
+    return json(r.ok
+      ? { ok: true, message: "Instant order detection is off. You can turn it on again any time (no new permission needed)." }
+      : { ok: false, message: `Could not turn off order detection (${r.error}). Please try again.` });
   }
 
   const key = String(form.get("key") || "");
@@ -99,6 +106,7 @@ export default function AutomationsPage() {
   const submitting = navigation.state === "submitting" ? navigation.formData : null;
   const busyKey = submitting?.get("key");
   const enablingOrders = submitting?.get("intent") === "enable_order_detection";
+  const disablingOrders = submitting?.get("intent") === "disable_order_detection";
 
   const openDashboard = () => window.open(editUrl, "_blank");
   const health = data?.health || {};
@@ -132,7 +140,12 @@ export default function AutomationsPage() {
                     Adds Retner's checkout pixel so we know the moment a subscriber places an order.
                   </Text>
                 </BlockStack>
-                {!orderDetection?.active && (
+                {orderDetection?.active ? (
+                  <Button tone="critical" loading={disablingOrders}
+                    onClick={() => submit({ intent: "disable_order_detection" }, { method: "POST" })}>
+                    Turn off
+                  </Button>
+                ) : (
                   <Button variant="primary" loading={enablingOrders}
                     onClick={() => submit({ intent: "enable_order_detection" }, { method: "POST" })}>
                     Turn on
@@ -143,6 +156,7 @@ export default function AutomationsPage() {
                 <List.Item>Cart reminders stop immediately after a purchase, so buyers are never reminded about items they already bought.</List.Item>
                 <List.Item>Enables the order thank-you notification and shows the revenue your notifications brought back.</List.Item>
                 <List.Item>Shopify will ask you to allow two permissions: "web pixels" and "customer events". No customer names, emails or addresses are collected.</List.Item>
+                <List.Item>You can turn it off any time. Orders from GoKwik checkout are still noticed by the storefront script while it is off.</List.Item>
               </List>
             </BlockStack>
           </Card>

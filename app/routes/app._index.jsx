@@ -200,6 +200,36 @@ export default function Index() {
             </Layout.Section>
           </Layout>
 
+          {/* ── MONTHLY LIMIT ── */}
+          {stats.usage && (
+            <Layout>
+              <Layout.Section>
+                <Card>
+                  <BlockStack gap="300">
+                    <InlineStack align="space-between" blockAlign="end">
+                      <BlockStack gap="050">
+                        <Text variant="headingMd">Monthly notification limit</Text>
+                        <Text tone="subdued" variant="bodySm">
+                          Resets on {new Date(stats.usage.resets_on).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                        </Text>
+                      </BlockStack>
+                      <Text variant="headingLg">
+                        {Number(stats.usage.used).toLocaleString('en-IN')} / {Number(stats.usage.limit).toLocaleString('en-IN')}
+                      </Text>
+                    </InlineStack>
+                    <ProgressBar progress={Math.min(100, stats.usage.percent)} size="small"
+                      tone={stats.usage.percent >= 100 ? "critical" : stats.usage.percent >= 80 ? "highlight" : "primary"} />
+                    <Text tone={stats.usage.percent >= 100 ? "critical" : "subdued"} variant="bodySm">
+                      {stats.usage.percent >= 100
+                        ? "You have used this month's limit. Contact us to increase it."
+                        : `${Number(stats.usage.remaining).toLocaleString('en-IN')} notifications left this month`}
+                    </Text>
+                  </BlockStack>
+                </Card>
+              </Layout.Section>
+            </Layout>
+          )}
+
           {/* ── CAMPAIGNS + QUICK ACTIONS ── */}
           <Layout>
             <Layout.Section>
