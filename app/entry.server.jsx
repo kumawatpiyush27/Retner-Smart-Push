@@ -7,6 +7,15 @@ import { addDocumentResponseHeaders } from "./shopify.server";
 
 export const streamTimeout = 5000;
 
+// Remix logs every server error by default, including the 404s that bots
+// produce while probing for files like /api/env or /next.config.js. Skip
+// those (and requests the visitor cancelled) so real errors stand out.
+export function handleError(error, { request }) {
+  if (request.signal.aborted) return;
+  if (error && error.status === 404) return;
+  console.error(error);
+}
+
 export default async function handleRequest(
   request,
   responseStatusCode,

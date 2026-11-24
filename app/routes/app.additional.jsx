@@ -17,6 +17,9 @@ import {
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
 import { PIXEL_SCOPES, disableOrderDetection, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
+import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
+import { prismaDb } from "../tracking.server";
+import prisma from "../db.server";
 
 const AUTOMATIONS = [
   { key: "welcome", name: "Welcome notification", desc: "Thank new subscribers the moment they subscribe." },
@@ -43,11 +46,14 @@ export const loader = async ({ request }) => {
     backendFetch(session.shop, "/my-store/automations"),
     syncOrderDetection({ admin, scopes, storeId }).catch(() => ({ granted: false, active: false })),
   ]);
+  const data = res.ok && res.data.success ? res.data : null;
   return json({
-    data: res.ok && res.data.success ? res.data : null,
+    data,
     error: res.ok ? null : "Could not load automations. Please refresh.",
     editUrl: dashboardUrl(session.shop, "automations"),
     orderDetection,
+    storefront: await storefrontStatus(storeId, data?.health, { db: prismaDb(prisma) }),
+    themeUrl: themeEditorUrl(session.shop),
   });
 };
 
@@ -99,7 +105,7 @@ function statusBadge(cfg) {
 }
 
 export default function AutomationsPage() {
-  const { data, error, editUrl, orderDetection } = useLoaderData();
+  const { data, error, editUrl, orderDetection, storefront, themeUrl } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -120,6 +126,12 @@ export default function AutomationsPage() {
         <Layout.Section>
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
+            {storefront?.known && !storefront.live && (
+              <Banner tone="critical" title="Retner is not running on your store"
+                action={{ content: "Turn on in theme editor", onAction: () => window.open(themeUrl, "_blank") }}>
+                <p>Automations need Retner on your storefront to see carts and visits. In the theme editor, switch on <b>Push Notification Popup</b> under App embeds, then click Save.</p>
+              </Banner>
+            )}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
             <Banner tone="info">
               <p>Automations run on their own every 5 minutes. Turn them on here; edit the text, timing and discount codes in the dashboard.</p>

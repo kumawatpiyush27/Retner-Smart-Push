@@ -5,6 +5,8 @@ import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, dashboardUrl } from "../backend.server";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
+import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
+import { prismaDb } from "../tracking.server";
 import {
   Page,
   Layout,
@@ -50,7 +52,6 @@ export const loader = async ({ request }) => {
   const response = await admin.graphql(`{ shop { name } }`);
   const { data: { shop } } = await response.json();
 
-  const extensionId = "60ed62d3-7390-2d9e-7c48-018af9320f7fbc0cd624";
   let isOnboarded = false;
   let savedLogo = "";
   let stats = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
@@ -86,8 +87,10 @@ export const loader = async ({ request }) => {
   } catch (e) { console.log("DB/Stats Error", e); }
 
   const ssoUrl = dashboardUrl(session.shop);
+  const storefront = isOnboarded ? await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) }) : { known: false };
+  const themeUrl = themeEditorUrl(session.shop);
 
-  return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
 };
 
 export const action = async ({ request }) => {
@@ -112,7 +115,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, extensionId, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -121,7 +124,7 @@ export default function Index() {
   const handleBack = () => setCurrentStep((prev) => Math.max(prev - 1, 0));
 
   const completeSetup = () => submit({ actionType: "complete_setup", logoUrl }, { method: "POST" });
-  const openThemeEditor = () => window.open(`https://${shopDomain}/admin/themes/current/editor?context=apps&activateAppId=${extensionId}`, "_blank");
+  const openThemeEditor = () => window.open(themeUrl, "_blank");
 
   const openDashboard = () => {
     if (ssoUrl) window.open(ssoUrl, '_blank');
@@ -157,6 +160,12 @@ export default function Index() {
         </TitleBar>
 
         <BlockStack gap="600">
+          {storefront?.known && !storefront.live && (
+            <Banner tone="critical" title="Retner is not running on your store"
+              action={{ content: "Turn on in theme editor", onAction: openThemeEditor }}>
+              <p>We have not seen Retner load on your storefront for a few days, so no new subscribers are being collected and carts are not tracked. In the theme editor, switch on <b>Push Notification Popup</b> under App embeds, then click Save.</p>
+            </Banner>
+          )}
           {!statsLoaded && (
             <Banner tone="warning" title="We couldn't load your latest numbers"
               action={{ content: "Refresh", onAction: () => window.location.reload() }}>
