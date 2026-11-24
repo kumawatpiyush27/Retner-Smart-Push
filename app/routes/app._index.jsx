@@ -55,6 +55,9 @@ export const loader = async ({ request }) => {
   let savedLogo = "";
   let stats = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
   let automationData = null;
+  // false = the numbers could not be fetched; the page shows "—" instead of a
+  // misleading 0.
+  let statsLoaded = false;
 
   try {
     await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
@@ -73,7 +76,10 @@ export const loader = async ({ request }) => {
           backendFetch(session.shop, `/my-store/stats`),
           backendFetch(session.shop, `/my-store/automations`),
         ]);
-        if (statsRes.ok && statsRes.data) stats = statsRes.data;
+        if (statsRes.ok && statsRes.data && statsRes.data.success !== false) {
+          stats = statsRes.data;
+          statsLoaded = true;
+        }
         if (autoRes.ok && autoRes.data && autoRes.data.success) automationData = autoRes.data;
       } catch (err) { console.log("Stats fetch error:", err); }
     }
@@ -81,7 +87,7 @@ export const loader = async ({ request }) => {
 
   const ssoUrl = dashboardUrl(session.shop);
 
-  return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, ssoUrl, shopHandle, automationData };
+  return { shopName: shop.name, shopDomain: session.shop, extensionId, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
 };
 
 export const action = async ({ request }) => {
@@ -106,7 +112,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, extensionId, isOnboarded, savedLogo, stats, ssoUrl, automationData } = useLoaderData();
+  const { shopDomain, extensionId, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -129,6 +135,8 @@ export default function Index() {
     const ctr = stats.totalImpressions > 0
       ? ((stats.totalClicks / stats.totalImpressions) * 100).toFixed(2)
       : '0.00';
+    // Shows a number only when it was actually loaded.
+    const show = (value) => (statsLoaded ? value : "—");
 
     const health = automationData?.health || {};
     const autos = automationData?.automations || {};
@@ -149,6 +157,12 @@ export default function Index() {
         </TitleBar>
 
         <BlockStack gap="600">
+          {!statsLoaded && (
+            <Banner tone="warning" title="We couldn't load your latest numbers"
+              action={{ content: "Refresh", onAction: () => window.location.reload() }}>
+              <p>Your subscribers and results are safe. This is usually a short connection problem, so please refresh in a minute.</p>
+            </Banner>
+          )}
           {/* ── KPI CARDS ── */}
           <Layout>
             <Layout.Section>
@@ -161,7 +175,7 @@ export default function Index() {
                         <Text tone="subdued" variant="bodyMd">Total Subscribers</Text>
                         <Icon source={StoreIcon} tone="base" />
                       </InlineStack>
-                      <Text variant="heading2xl">{stats.subscribers || 0}</Text>
+                      <Text variant="heading2xl">{show(stats.subscribers || 0)}</Text>
                       <Text tone={health.new_subscribers_7d ? "success" : "subdued"} variant="bodySm">{health.new_subscribers_7d ? `+${health.new_subscribers_7d} this week` : "No new subscribers this week"}</Text>
                     </BlockStack>
                   </Card>
@@ -171,7 +185,7 @@ export default function Index() {
                         <Text tone="subdued" variant="bodyMd">Revenue Attributed</Text>
                         <Icon source={CashRupeeIcon} tone="success" />
                       </InlineStack>
-                      <Text variant="heading2xl">₹{parseFloat(stats.totalRevenue || 0).toFixed(0)}</Text>
+                      <Text variant="heading2xl">{show(`₹${parseFloat(stats.totalRevenue || 0).toFixed(0)}`)}</Text>
                       <Text tone="subdued" variant="bodySm">From push campaigns</Text>
                     </BlockStack>
                   </Card>
@@ -181,7 +195,7 @@ export default function Index() {
                         <Text tone="subdued" variant="bodyMd">Total Impressions</Text>
                         <Icon source={ChartHistogramGrowthIcon} tone="base" />
                       </InlineStack>
-                      <Text variant="heading2xl">{stats.totalImpressions || 0}</Text>
+                      <Text variant="heading2xl">{show(stats.totalImpressions || 0)}</Text>
                       <Text tone="subdued" variant="bodySm">Notifications delivered</Text>
                     </BlockStack>
                   </Card>
@@ -191,7 +205,7 @@ export default function Index() {
                         <Text tone="subdued" variant="bodyMd">Avg. CTR</Text>
                         <Icon source={ChartLineIcon} tone="base" />
                       </InlineStack>
-                      <Text variant="heading2xl">{ctr}%</Text>
+                      <Text variant="heading2xl">{show(`${ctr}%`)}</Text>
                       <Text tone="subdued" variant="bodySm">Click-through rate</Text>
                     </BlockStack>
                   </Card>
@@ -350,7 +364,7 @@ export default function Index() {
                 <BlockStack gap="400">
                   <InlineStack align="space-between">
                     <Text variant="headingMd">Subscriber Growth</Text>
-                    <Badge tone="info">{stats.subscribers} Total</Badge>
+                    <Badge tone="info">{show(stats.subscribers || 0)} Total</Badge>
                   </InlineStack>
                   <Divider />
                   <BlockStack gap="200">
