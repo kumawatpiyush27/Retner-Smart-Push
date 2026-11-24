@@ -65,6 +65,15 @@ export const loader = async ({ request }) => {
     await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT`;
     await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS direct_prompt_enabled BOOLEAN DEFAULT FALSE`;
 
+    // stores.store_name starts as the shop handle ("2xnutrition1"), which then
+    // shows up in notifications as {store_name}. Use the real shop name unless
+    // the merchant already set their own in the dashboard.
+    const shopName = typeof shop?.name === "string" ? shop.name.trim().slice(0, 200) : "";
+    if (shopName) {
+      await prisma.$executeRaw`UPDATE stores SET store_name = ${shopName}
+        WHERE store_id = ${shopHandle} AND (store_name IS NULL OR store_name = '' OR store_name = store_id)`;
+    }
+
     const result = await prisma.$queryRaw`SELECT is_onboarded, logo_url FROM stores WHERE store_id = ${shopHandle}`;
     if (result && result.length > 0) {
       isOnboarded = result[0].is_onboarded === true;
