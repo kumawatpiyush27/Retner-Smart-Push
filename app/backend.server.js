@@ -15,11 +15,13 @@ export function appToken(shop, expiresIn = "2m") {
   return jwt.sign({ shop, role: "app" }, secret(), { algorithm: "HS256", expiresIn });
 }
 
-// Link that logs the merchant into the dashboard (optionally on a given view).
-export function dashboardUrl(shop, view) {
+// Link that logs the merchant into the dashboard (optionally on a given view,
+// with extra query params the dashboard understands, e.g. { segment: "cart_30d" }).
+export function dashboardUrl(shop, view, extra) {
   const token = jwt.sign({ shop, role: "admin" }, secret(), { algorithm: "HS256", expiresIn: "60m" });
   const params = new URLSearchParams({ sso_token: token });
   if (view) params.set("view", view);
+  for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
   return `${BACKEND_URL}/store-admin?${params.toString()}`;
 }
 
