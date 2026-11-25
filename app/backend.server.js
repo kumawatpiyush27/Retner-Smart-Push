@@ -31,7 +31,7 @@ export function dashboardUrl(shop, view, extra) {
 const RETNER_URL = (process.env.RETNER_DASHBOARD_URL || "https://app.retner.ai").replace(/\/$/, "");
 const RETNER_VIEWS = { home: "/push", campaigns: "/push/campaigns", creator: "/push/campaigns/new", automations: "/push/automations", segments: "/push/segments", settings: "/push/settings", analytics: "/push/analytics" };
 export function retnerDashboardUrl(shop, view, extra) {
-  const token = jwt.sign({ shop, role: "admin" }, secret(), { algorithm: "HS256", expiresIn: "7d" });
+  const token = jwt.sign({ shop, role: "admin" }, secret(), { algorithm: "HS256", expiresIn: "30d" });
   const params = new URLSearchParams({ sso_token: token });
   for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
   return `${RETNER_URL}${RETNER_VIEWS[view] || RETNER_VIEWS.home}?${params.toString()}`;
