@@ -17,9 +17,7 @@ import {
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
 import { PIXEL_SCOPES, disableOrderDetection, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
-import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
-import { prismaDb } from "../tracking.server";
-import prisma from "../db.server";
+import { themeEditorUrl } from "../storefront-status.server";
 
 const AUTOMATIONS = [
   { key: "welcome", name: "Welcome notification", desc: "Thank new subscribers the moment they subscribe." },
@@ -43,16 +41,16 @@ export const loader = async ({ request }) => {
   const { admin, session, scopes } = await authenticate.admin(request);
   const storeId = session.shop.split(".")[0];
   const [res, orderDetection] = await Promise.all([
-    backendFetch(session.shop, "/my-store/automations"),
-    syncOrderDetection({ admin, scopes, storeId }).catch(() => ({ granted: false, active: false })),
+    backendFetch(session.shop, "/automations"),
+    syncOrderDetection({ admin, scopes, shop: session.shop, storeId }).catch(() => ({ granted: false, active: false })),
   ]);
   const data = res.ok && res.data.success ? res.data : null;
   return json({
     data,
-    error: res.ok ? null : "Could not load automations. Please refresh.",
+    error: res.ok ? null : res.status === 404 ? "This store is not connected to Retner yet. Connect it in the Retner dashboard first." : "Could not load automations. Please refresh.",
     editUrl: dashboardUrl(session.shop, "automations"),
     orderDetection,
-    storefront: await storefrontStatus(storeId, data?.health, { db: prismaDb(prisma) }),
+    storefront: data?.storefront || { known: false },
     themeUrl: themeEditorUrl(session.shop),
   });
 };
@@ -63,17 +61,17 @@ export const action = async ({ request }) => {
   const form = await request.formData();
 
   if (form.get("intent") === "enable_order_detection") {
-    await markOrderDetectionPending(storeId);
+    await markOrderDetectionPending(session.shop);
     // Sends the merchant to Shopify's permission screen if not granted yet.
     await scopes.request(PIXEL_SCOPES);
-    const status = await syncOrderDetection({ admin, scopes, storeId, enable: true });
+    const status = await syncOrderDetection({ admin, scopes, shop: session.shop, storeId, enable: true });
     return json(status.active
       ? { ok: true, message: "Instant order detection is on. Cart reminders now stop as soon as someone places an order." }
       : { ok: false, message: `Could not turn on order detection${status.error ? ` (${status.error})` : ""}. Please try again.` });
   }
 
   if (form.get("intent") === "disable_order_detection") {
-    const r = await disableOrderDetection({ admin, storeId });
+    const r = await disableOrderDetection({ admin, shop: session.shop });
     return json(r.ok
       ? { ok: true, message: "Instant order detection is off. You can turn it on again any time (no new permission needed)." }
       : { ok: false, message: `Could not turn off order detection (${r.error}). Please try again.` });
@@ -81,14 +79,14 @@ export const action = async ({ request }) => {
 
   const key = String(form.get("key") || "");
   const enabled = form.get("enabled") === "true";
-  const current = await backendFetch(session.shop, "/my-store/automations");
+  const current = await backendFetch(session.shop, "/automations");
   const config = current.ok && current.data.automations ? current.data.automations[key] : null;
   if (!config) return json({ ok: false, message: "Could not load the automation. Please try again." });
   if (enabled && config.needs_review) {
     return json({ ok: false, message: "Please review this automation in the dashboard before turning it on." });
   }
   const { needs_review, imported_from_legacy, ...rest } = config;
-  const res = await backendFetch(session.shop, "/my-store/automations", {
+  const res = await backendFetch(session.shop, "/automations", {
     method: "POST",
     body: { automation: key, config: { ...rest, enabled } },
   });
@@ -121,7 +119,7 @@ export default function AutomationsPage() {
 
   return (
     <Page title="Automations" backAction={{ content: "Dashboard", url: "/app" }}
-      primaryAction={{ content: "Edit in dashboard", onAction: openDashboard }}>
+      primaryAction={{ content: "Edit in Retner", onAction: openDashboard }}>
       <Layout>
         <Layout.Section>
           <BlockStack gap="300">
@@ -134,7 +132,7 @@ export default function AutomationsPage() {
             )}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
             <Banner tone="info">
-              <p>Automations run on their own every 5 minutes. Turn them on here; edit the text, timing and discount codes in the dashboard.</p>
+              <p>Automations run on their own every 5 minutes. Turn them on here; edit the text, timing and discount codes in the Retner dashboard.</p>
             </Banner>
           </BlockStack>
         </Layout.Section>

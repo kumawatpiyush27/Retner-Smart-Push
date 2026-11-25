@@ -1,26 +1,33 @@
-// Shared handler for storefront events sent through the Shopify app proxy.
+// Shared handler for storefront requests that reach us through the Shopify
+// app proxy (https://<shop>/apps/push/*). Shopify's signature proves the
+// shop; the body is relayed as-is to the Retner backend, which owns the data.
 import { json } from "@remix-run/node";
-import prisma from "./db.server";
 import { verifyAppProxy } from "./app-proxy.server";
-import { ingestEvent, prismaDb } from "./tracking.server";
+import { backendRelay } from "./backend.server";
 
 const MAX_BODY = 20000;
 
-export async function handleProxyEvent(request, transform = (b) => b) {
+export async function relayProxyPost(request, backendPath, transform = null) {
   if (request.method !== "POST") return json({ ok: false }, { status: 405 });
   const proxy = verifyAppProxy(request);
   if (!proxy) return json({ ok: false }, { status: 401 });
 
-  const text = await request.text();
+  let text = await request.text();
   if (text.length > MAX_BODY) return json({ ok: false }, { status: 413 });
-  let body;
-  try { body = JSON.parse(text); } catch { return json({ ok: false }, { status: 400 }); }
-
+  if (transform) {
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return json({ ok: false }, { status: 400 });
+    }
+    text = JSON.stringify(transform(body));
+  }
   try {
-    const result = await ingestEvent(prismaDb(prisma), { storeId: proxy.storeId, body: transform(body) });
-    return json({ ok: result.ok }, { status: result.status });
+    const r = await backendRelay(proxy.shop, backendPath, text);
+    return json(r.data && Object.keys(r.data).length ? r.data : { ok: r.ok }, { status: r.status });
   } catch (e) {
-    console.error("Track event error:", e.message);
-    return json({ ok: false }, { status: 500 });
+    console.error("Proxy relay error:", e.message);
+    return json({ ok: false }, { status: 502 });
   }
 }

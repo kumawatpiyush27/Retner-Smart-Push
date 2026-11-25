@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { useLoaderData, useSubmit } from "@remix-run/react";
 import { json } from "@remix-run/node";
-import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, dashboardUrl } from "../backend.server";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
-import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
-import { prismaDb } from "../tracking.server";
+import { themeEditorUrl } from "../storefront-status.server";
 import {
   Page,
   Layout,
@@ -36,95 +34,89 @@ import {
   ChartLineIcon,
   ChartHistogramGrowthIcon,
   CartAbandonedIcon,
-  MoneyIcon,
 } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 
-const prisma = new PrismaClient();
+const EMPTY_STATS = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
 
 export const loader = async ({ request }) => {
   const { admin, session, scopes } = await authenticate.admin(request);
-  const shopHandle = session.shop.split('.')[0];
-  // Finishes order-detection setup after the merchant granted permissions
-  // (Shopify returns them to this page). Cheap when nothing changed.
-  await syncOrderDetectionIfNeeded({ admin, scopes, storeId: shopHandle });
+  const shopHandle = session.shop.split(".")[0];
 
   const response = await admin.graphql(`{ shop { name } }`);
   const { data: { shop } } = await response.json();
 
-  let isOnboarded = false;
-  let savedLogo = "";
-  let stats = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
+  // The store lives in Retner: the merchant must have connected this shop there.
+  const details = await backendFetch(session.shop, "/details");
+  const connected = details.ok && details.data.success;
+  const store = connected ? details.data.store : null;
+  const isOnboarded = !!(store && store.onboarded);
+  const savedLogo = (store && store.logo_url) || "";
+
+  let stats = EMPTY_STATS;
   let automationData = null;
-  // false = the numbers could not be fetched; the page shows "—" instead of a
-  // misleading 0.
+  // false = the numbers could not be fetched; the page shows "—" instead of a misleading 0.
   let statsLoaded = false;
 
-  try {
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT`;
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS direct_prompt_enabled BOOLEAN DEFAULT FALSE`;
-
-    // stores.store_name starts as the shop handle ("2xnutrition1"), which then
-    // shows up in notifications as {store_name}. Use the real shop name unless
-    // the merchant already set their own in the dashboard.
+  if (connected) {
+    // stores start with the shop handle as their name; use the real shop name
+    // unless the merchant already set their own in the dashboard.
     const shopName = typeof shop?.name === "string" ? shop.name.trim().slice(0, 200) : "";
-    if (shopName) {
-      await prisma.$executeRaw`UPDATE stores SET store_name = ${shopName}
-        WHERE store_id = ${shopHandle} AND (store_name IS NULL OR store_name = '' OR store_name = store_id)`;
+    if (shopName && store.store_name === store.store_id) {
+      await backendFetch(session.shop, "/shop-name", { method: "POST", body: { name: shopName } }).catch(() => {});
     }
-
-    const result = await prisma.$queryRaw`SELECT is_onboarded, logo_url FROM stores WHERE store_id = ${shopHandle}`;
-    if (result && result.length > 0) {
-      isOnboarded = result[0].is_onboarded === true;
-      savedLogo = result[0].logo_url || "";
-    }
+    // Finishes order-detection setup after the merchant granted permissions
+    // (Shopify returns them to this page). Cheap when nothing changed.
+    await syncOrderDetectionIfNeeded({ admin, scopes, shop: session.shop, storeId: shopHandle });
 
     if (isOnboarded) {
       try {
         const [statsRes, autoRes] = await Promise.all([
-          backendFetch(session.shop, `/my-store/stats`),
-          backendFetch(session.shop, `/my-store/automations`),
+          backendFetch(session.shop, "/stats"),
+          backendFetch(session.shop, "/automations"),
         ]);
         if (statsRes.ok && statsRes.data && statsRes.data.success !== false) {
           stats = statsRes.data;
           statsLoaded = true;
         }
         if (autoRes.ok && autoRes.data && autoRes.data.success) automationData = autoRes.data;
-      } catch (err) { console.log("Stats fetch error:", err); }
+      } catch (err) {
+        console.log("Stats fetch error:", err);
+      }
     }
-  } catch (e) { console.log("DB/Stats Error", e); }
+  }
 
-  const ssoUrl = dashboardUrl(session.shop);
-  const storefront = isOnboarded ? await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) }) : { known: false };
-  const themeUrl = themeEditorUrl(session.shop);
-
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
+  return {
+    shopName: shop.name,
+    shopDomain: session.shop,
+    connected,
+    themeUrl: themeEditorUrl(session.shop),
+    storefront: automationData?.storefront || { known: false },
+    isOnboarded,
+    savedLogo,
+    stats,
+    statsLoaded,
+    dashboardUrl: dashboardUrl(session.shop),
+    retnerUrl: dashboardUrl(session.shop, "home").replace(/\/push$/, ""),
+    automationData,
+  };
 };
 
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const shopHandle = session.shop.split('.')[0];
   const formData = await request.formData();
 
   if (formData.get("actionType") === "complete_setup") {
-    const logoUrl = formData.get("logoUrl");
-    try {
-      await prisma.$executeRaw`
-                INSERT INTO stores (store_id, store_name, is_onboarded, logo_url)
-                VALUES (${shopHandle}, ${shopHandle}, true, ${logoUrl})
-                ON CONFLICT (store_id) DO UPDATE SET is_onboarded = true, logo_url = ${logoUrl}
-             `;
-    } catch (e) {
-      console.error("Failed to update onboarding", e);
-    }
-    return json({ success: true });
+    const logoUrl = String(formData.get("logoUrl") || "");
+    const r = await backendFetch(session.shop, "/complete-setup", { method: "POST", body: { logoUrl } });
+    if (!r.ok) console.error("Failed to update onboarding", r.data);
+    return json({ success: r.ok });
   }
   return null;
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
+  const { connected, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, dashboardUrl: dashUrl, retnerUrl, automationData } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -134,19 +126,29 @@ export default function Index() {
 
   const completeSetup = () => submit({ actionType: "complete_setup", logoUrl }, { method: "POST" });
   const openThemeEditor = () => window.open(themeUrl, "_blank");
+  const openDashboard = () => window.open(dashUrl, "_blank");
+  const openAutomations = () => (window.location.href = "/app/additional");
 
-  const openDashboard = () => {
-    if (ssoUrl) window.open(ssoUrl, '_blank');
-    else window.open('https://push-retner.vercel.app/store-admin', '_blank');
-  };
-
-  const openAutomations = () => window.location.href = '/app/additional';
-  const openSettings = () => window.location.href = '/app/settings';
+  if (!connected) {
+    return (
+      <Page>
+        <TitleBar title="Dashboard" />
+        <Layout>
+          <Layout.Section>
+            <Banner tone="warning" title="Connect this store to Retner first"
+              action={{ content: "Open Retner", onAction: () => window.open(retnerUrl, "_blank") }}>
+              <p>Push notifications are part of your Retner account. Sign in to Retner, connect this Shopify store under Integrations, then come back here.</p>
+            </Banner>
+          </Layout.Section>
+        </Layout>
+      </Page>
+    );
+  }
 
   if (isOnboarded) {
     const ctr = stats.totalImpressions > 0
       ? ((stats.totalClicks / stats.totalImpressions) * 100).toFixed(2)
-      : '0.00';
+      : "0.00";
     // Shows a number only when it was actually loaded.
     const show = (value) => (statsLoaded ? value : "—");
 
@@ -165,7 +167,7 @@ export default function Index() {
     return (
       <Page>
         <TitleBar title="Dashboard">
-          <button variant="primary" onClick={openDashboard}>Go to Full Dashboard ↗</button>
+          <button variant="primary" onClick={openDashboard}>Open in Retner ↗</button>
         </TitleBar>
 
         <BlockStack gap="600">
@@ -232,36 +234,6 @@ export default function Index() {
             </Layout.Section>
           </Layout>
 
-          {/* ── MONTHLY LIMIT ── */}
-          {stats.usage && (
-            <Layout>
-              <Layout.Section>
-                <Card>
-                  <BlockStack gap="300">
-                    <InlineStack align="space-between" blockAlign="end">
-                      <BlockStack gap="050">
-                        <Text variant="headingMd">Monthly notification limit</Text>
-                        <Text tone="subdued" variant="bodySm">
-                          Resets on {new Date(stats.usage.resets_on).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                        </Text>
-                      </BlockStack>
-                      <Text variant="headingLg">
-                        {Number(stats.usage.used).toLocaleString('en-IN')} / {Number(stats.usage.limit).toLocaleString('en-IN')}
-                      </Text>
-                    </InlineStack>
-                    <ProgressBar progress={Math.min(100, stats.usage.percent)} size="small"
-                      tone={stats.usage.percent >= 100 ? "critical" : stats.usage.percent >= 80 ? "highlight" : "primary"} />
-                    <Text tone={stats.usage.percent >= 100 ? "critical" : "subdued"} variant="bodySm">
-                      {stats.usage.percent >= 100
-                        ? "You have used this month's limit. Contact us to increase it."
-                        : `${Number(stats.usage.remaining).toLocaleString('en-IN')} notifications left this month`}
-                    </Text>
-                  </BlockStack>
-                </Card>
-              </Layout.Section>
-            </Layout>
-          )}
-
           {/* ── CAMPAIGNS + QUICK ACTIONS ── */}
           <Layout>
             <Layout.Section>
@@ -274,24 +246,24 @@ export default function Index() {
                   <Divider />
                   {stats.recentCampaigns && stats.recentCampaigns.length > 0 ? (
                     <BlockStack gap="300">
-                      {stats.recentCampaigns.map(c => (
+                      {stats.recentCampaigns.map((c) => (
                         <div key={c.id}>
                           <InlineStack align="space-between" blockAlign="center">
                             <InlineStack gap="300" blockAlign="center">
-                              <div style={{ width: 36, height: 36, background: '#f3f4f6', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              <div style={{ width: 36, height: 36, background: "#f3f4f6", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center" }}>
                                 <Icon source={NotificationIcon} tone="base" />
                               </div>
                               <BlockStack gap="050">
                                 <Text fontWeight="bold" variant="bodySm">{c.title}</Text>
-                                <Text tone="subdued" variant="bodySm">{new Date(c.created_at).toLocaleDateString('en-IN')} · {c.sent_count || 0} sent</Text>
+                                <Text tone="subdued" variant="bodySm">{new Date(c.created_at).toLocaleDateString("en-IN")} · {c.sent_count || 0} sent</Text>
                               </BlockStack>
                             </InlineStack>
                             <InlineStack gap="200">
                               {c.revenue > 0 && (
                                 <Badge tone="success">₹{parseFloat(c.revenue).toFixed(0)}</Badge>
                               )}
-                              <div style={{ padding: '4px 10px', background: '#DCFCE7', borderRadius: 6, color: '#166534', fontSize: 12, fontWeight: 'bold' }}>
-                                {c.status === 'scheduled' ? '⏳ Scheduled' : '✓ Sent'}
+                              <div style={{ padding: "4px 10px", background: "#DCFCE7", borderRadius: 6, color: "#166534", fontSize: 12, fontWeight: "bold" }}>
+                                {c.status === "scheduled" ? "⏳ Scheduled" : "✓ Sent"}
                               </div>
                             </InlineStack>
                           </InlineStack>
@@ -302,7 +274,7 @@ export default function Index() {
                     <Box padding="400" background="bg-surface-secondary" borderRadius="200">
                       <BlockStack gap="200">
                         <Text tone="subdued" alignment="center">No campaigns sent yet.</Text>
-                        <div style={{ display: 'flex', justifyContent: 'center' }}>
+                        <div style={{ display: "flex", justifyContent: "center" }}>
                           <Button onClick={openDashboard}>Create Your First Campaign</Button>
                         </div>
                       </BlockStack>
@@ -336,7 +308,7 @@ export default function Index() {
                       return (
                         <InlineStack key={key} align="space-between" blockAlign="center">
                           <InlineStack gap="200" blockAlign="center">
-                            <div style={{ width: 8, height: 8, borderRadius: '50%', background: state === "on" ? '#22c55e' : state === "review" ? '#f59e0b' : '#d1d5db' }} />
+                            <div style={{ width: 8, height: 8, borderRadius: "50%", background: state === "on" ? "#22c55e" : state === "review" ? "#f59e0b" : "#d1d5db" }} />
                             <Text variant="bodySm">{label}</Text>
                           </InlineStack>
                           {state === "on" ? <Badge tone="success">On</Badge> : state === "review" ? <Badge tone="warning">Review</Badge> : <Badge>Off</Badge>}
@@ -362,10 +334,10 @@ export default function Index() {
                     <Text tone="subdued" variant="bodySm">
                       Your feedback helps us improve! If you like the app, please leave us a 5-star review on the Shopify App Store.
                     </Text>
-                    <Button 
-                      variant="primary" 
-                      fullWidth 
-                      onClick={() => window.open('https://apps.shopify.com/retner-smartpush-live/reviews', '_blank')}
+                    <Button
+                      variant="primary"
+                      fullWidth
+                      onClick={() => window.open("https://apps.shopify.com/retner-smartpush-live/reviews", "_blank")}
                     >
                       Write a Review ⭐
                     </Button>
@@ -447,8 +419,8 @@ export default function Index() {
       case 0:
         return (
           <BlockStack gap="800" align="center">
-            <div style={{ width: '80px', height: '80px', background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 20px rgba(0,0,0,0.1)' }}>
-              <div style={{ color: 'white', transform: 'scale(2)' }}><Icon source={StarIcon} /></div>
+            <div style={{ width: "80px", height: "80px", background: "linear-gradient(135deg, #6366f1 0%, #a855f7 100%)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 20px rgba(0,0,0,0.1)" }}>
+              <div style={{ color: "white", transform: "scale(2)" }}><Icon source={StarIcon} /></div>
             </div>
             <BlockStack gap="200" align="center">
               <Text as="h1" variant="headingXl">Welcome to Retner SmartPush! 🎉</Text>
@@ -465,7 +437,7 @@ export default function Index() {
             <Card>
               <BlockStack gap="400">
                 <InlineStack align="start" gap="400" blockAlign="center">
-                  <div style={{ padding: '10px', background: '#F1F1F1', borderRadius: '8px' }}><Icon source={StoreIcon} tone="base" /></div>
+                  <div style={{ padding: "10px", background: "#F1F1F1", borderRadius: "8px" }}><Icon source={StoreIcon} tone="base" /></div>
                   <BlockStack gap="100"><Text variant="headingSm">Step 1: Open Theme Editor</Text><Text variant="bodySm" tone="subdued">Enable the toggle and click 'Save'.</Text></BlockStack>
                 </InlineStack>
                 <Button onClick={openThemeEditor}>Open Theme Editor ↗</Button>
@@ -483,7 +455,7 @@ export default function Index() {
                 <TextField label="Logo URL" value={logoUrl} onChange={setLogoUrl} autoComplete="off" placeholder="https://example.com/logo.png" helpText="Paste the URL of your store logo. This will appear in push notifications." />
                 <TextField label="Notification Button Text" value="Allow" autoComplete="off" />
                 <Text variant="bodyMd" fontWeight="bold">Primary Color</Text>
-                <div style={{ display: 'flex', gap: '10px' }}>{['#000000', '#2C2088', '#E11D48', '#16A34A'].map(color => (<div key={color} style={{ width: 40, height: 40, background: color, borderRadius: '50%', cursor: 'pointer', border: '2px solid #ddd' }} />))}</div>
+                <div style={{ display: "flex", gap: "10px" }}>{["#000000", "#2C2088", "#E11D48", "#16A34A"].map((color) => (<div key={color} style={{ width: 40, height: 40, background: color, borderRadius: "50%", cursor: "pointer", border: "2px solid #ddd" }} />))}</div>
               </BlockStack>
             </Card>
             <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={handleNext} variant="primary">Continue →</Button></InlineStack>
@@ -497,7 +469,7 @@ export default function Index() {
               <BlockStack gap="400">
                 <Banner title="Preview Mode"><p>This is how the popup will appear to your visitors.</p></Banner>
                 <Box background="bg-surface-secondary" padding="400" borderRadius="200">
-                  <InlineStack align="center"><div style={{ background: 'white', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', maxWidth: '300px' }}><BlockStack gap="300"><Text variant="headingSm">Get updates on new products?</Text><InlineStack gap="200"><Button size="slim">Later</Button><Button variant="primary" size="slim">Allow</Button></InlineStack></BlockStack></div></InlineStack>
+                  <InlineStack align="center"><div style={{ background: "white", padding: "20px", borderRadius: "8px", boxShadow: "0 2px 10px rgba(0,0,0,0.1)", maxWidth: "300px" }}><BlockStack gap="300"><Text variant="headingSm">Get updates on new products?</Text><InlineStack gap="200"><Button size="slim">Later</Button><Button variant="primary" size="slim">Allow</Button></InlineStack></BlockStack></div></InlineStack>
                 </Box>
               </BlockStack>
             </Card>
@@ -507,15 +479,15 @@ export default function Index() {
       case 4:
         return (
           <BlockStack gap="800" align="center">
-            <div style={{ width: '80px', height: '80px', background: '#DCFCE7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ color: '#166534', transform: 'scale(2)' }}><Icon source={CheckIcon} /></div>
+            <div style={{ width: "80px", height: "80px", background: "#DCFCE7", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <div style={{ color: "#166534", transform: "scale(2)" }}><Icon source={CheckIcon} /></div>
             </div>
             <BlockStack gap="200" align="center">
               <Text as="h1" variant="headingXl">You're All Set! 🚀</Text>
-              <Text variant="bodyLg" tone="subdued">Retner SmartPush is now active on your store. Start sending campaigns from the dashboard.</Text>
+              <Text variant="bodyLg" tone="subdued">Retner SmartPush is now active on your store. Send campaigns and edit automations in Retner.</Text>
             </BlockStack>
             <Button variant="primary" size="large" onClick={() => { completeSetup(); openDashboard(); }}>
-              Go to Dashboard ↗
+              Open in Retner ↗
             </Button>
           </BlockStack>
         );
@@ -533,25 +505,25 @@ export default function Index() {
               <Text tone="subdued">Step {currentStep + 1} of 5</Text>
             </InlineStack>
             <ProgressBar progress={((currentStep + 1) / 5) * 100} size="small" tone="primary" />
-            <div style={{ marginTop: '20px', overflowX: 'auto' }}>
+            <div style={{ marginTop: "20px", overflowX: "auto" }}>
               <InlineStack gap="400" wrap={false} align="center">
                 {steps.map((s, index) => {
                   const isActive = index === currentStep;
                   const isCompleted = index < currentStep;
                   return (
-                    <div key={index} style={{ display: 'flex', alignItems: 'center', opacity: isActive || isCompleted ? 1 : 0.5 }}>
+                    <div key={index} style={{ display: "flex", alignItems: "center", opacity: isActive || isCompleted ? 1 : 0.5 }}>
                       <div style={{
-                        width: 30, height: 30, borderRadius: '50%',
-                        background: isActive ? 'var(--p-action-primary)' : (isCompleted ? '#DCFCE7' : '#E3E3E3'),
-                        color: isActive ? 'white' : (isCompleted ? '#166534' : '#888'),
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: 8
+                        width: 30, height: 30, borderRadius: "50%",
+                        background: isActive ? "var(--p-action-primary)" : (isCompleted ? "#DCFCE7" : "#E3E3E3"),
+                        color: isActive ? "white" : (isCompleted ? "#166534" : "#888"),
+                        display: "flex", alignItems: "center", justifyContent: "center", marginRight: 8,
                       }}>
                         {isCompleted ? <Icon source={CheckIcon} tone="inherit" /> : index + 1}
                       </div>
-                      <Text variant="bodySm" fontWeight={isActive ? 'bold' : 'regular'}>{s.title}</Text>
-                      {index < steps.length - 1 && <div style={{ width: 40, height: 2, background: '#E3E3E3', margin: '0 10px' }} />}
+                      <Text variant="bodySm" fontWeight={isActive ? "bold" : "regular"}>{s.title}</Text>
+                      {index < steps.length - 1 && <div style={{ width: 40, height: 2, background: "#E3E3E3", margin: "0 10px" }} />}
                     </div>
-                  )
+                  );
                 })}
               </InlineStack>
             </div>

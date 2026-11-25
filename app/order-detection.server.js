@@ -1,22 +1,21 @@
 // Instant order detection = the Retner web pixel (checkout_completed).
 // Needs two optional scopes that the merchant grants with one click, then the
-// pixel is created on their shop with webPixelCreate.
-import prisma from "./db.server";
+// pixel is created on their shop with webPixelCreate. The resulting state is
+// mirrored in the Retner backend for the dashboards.
+import { backendFetch } from "./backend.server";
 
 export const PIXEL_SCOPES = ["write_pixels", "read_customer_events"];
 
-async function saveState(storeId, value) {
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO push_system_state (key, value, updated_at) VALUES ($1, $2::jsonb, NOW())
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-    `pixel:${storeId}`,
-    JSON.stringify(value)
-  );
+async function saveState(shop, value) {
+  const r = await backendFetch(shop, "/pixel-state", { method: "POST", body: value });
+  if (!r.ok) throw new Error(r.data?.error || `pixel state save failed (${r.status})`);
 }
 
-export async function readState(storeId) {
-  const rows = await prisma.$queryRawUnsafe(`SELECT value, updated_at FROM push_system_state WHERE key = $1`, `pixel:${storeId}`);
-  return rows[0] ? { ...(rows[0].value || {}), updated_at: rows[0].updated_at } : null;
+export async function readState(shop) {
+  const r = await backendFetch(shop, "/pixel-state");
+  if (!r.ok || !r.data?.pixel) return null;
+  const p = r.data.pixel;
+  return { ...p, updated_at: p.updated_at };
 }
 
 async function existingPixelId(admin) {
@@ -56,10 +55,9 @@ async function createPixel(admin, storeId) {
 }
 
 // Checks scopes, makes sure the pixel exists (unless the merchant turned order
-// detection off), stores the result for the dashboard.
-// `enable: true` = the merchant just asked to turn it on.
-export async function syncOrderDetection({ admin, scopes, storeId, enable = false }) {
-  const previous = await readState(storeId).catch(() => null);
+// detection off), stores the result. `enable: true` = the merchant just asked.
+export async function syncOrderDetection({ admin, scopes, shop, storeId, enable = false }) {
+  const previous = await readState(shop).catch(() => null);
   const disabled = !enable && !!(previous && previous.disabled);
   let granted = false;
   try {
@@ -79,13 +77,13 @@ export async function syncOrderDetection({ admin, scopes, storeId, enable = fals
       if (error) console.error("webPixelCreate failed:", error);
     }
   }
-  await saveState(storeId, { active, granted, error, disabled: disabled && !active });
+  await saveState(shop, { active, granted, error, disabled: disabled && !active });
   return { granted, active, error, disabled: disabled && !active };
 }
 
 // Turns order detection off: removes the pixel from the shop. Permissions stay
 // granted, so turning it on again needs no new approval.
-export async function disableOrderDetection({ admin, storeId }) {
+export async function disableOrderDetection({ admin, shop }) {
   const id = await existingPixelId(admin);
   if (id) {
     const res = await admin.graphql(
@@ -103,22 +101,22 @@ export async function disableOrderDetection({ admin, storeId }) {
       return { ok: false, error };
     }
   }
-  const previous = await readState(storeId).catch(() => null);
-  await saveState(storeId, { active: false, granted: previous ? !!previous.granted : true, disabled: true, error: null });
+  const previous = await readState(shop).catch(() => null);
+  await saveState(shop, { active: false, granted: previous ? !!previous.granted : true, disabled: true, error: null });
   return { ok: true };
 }
 
 // Called right before sending the merchant to Shopify's permission screen, so
 // the next app load (Shopify returns to the app home) finishes the setup.
-export async function markOrderDetectionPending(storeId) {
-  await saveState(storeId, { active: false, granted: false, pending: true, disabled: false });
+export async function markOrderDetectionPending(shop) {
+  await saveState(shop, { active: false, granted: false, pending: true, disabled: false });
 }
 
 // Cheap check for pages that load often: talks to Shopify only when needed.
 export async function syncOrderDetectionIfNeeded(ctx) {
   try {
-    const state = await readState(ctx.storeId);
-    const ageMs = state ? Date.now() - new Date(state.updated_at).getTime() : Infinity;
+    const state = await readState(ctx.shop);
+    const ageMs = state && state.updated_at ? Date.now() - new Date(state.updated_at).getTime() : Infinity;
     if (state && state.disabled) return state;
     if (state && state.active && ageMs < 24 * 3600e3) return state;
     if (state && !state.active && !state.pending && ageMs < 3600e3) return state;

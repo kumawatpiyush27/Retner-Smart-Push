@@ -1,6 +1,6 @@
 // Service worker for shoppers, served at https://<shop>/apps/push/sw.js
-// Keep in sync with backend/sw-source.js (same code, generated from it).
-const SERVICE_WORKER_SOURCE = String.raw`/* Retner SmartPush service worker v3 */
+// Keep in sync with Retner's services/push/pushServiceWorker.service.js.
+const SERVICE_WORKER_SOURCE = String.raw`/* Retner push service worker v4 */
 var DEFAULT_ICON = 'https://cdn-icons-png.flaticon.com/512/733/733585.png';
 
 self.addEventListener('install', function (event) { event.waitUntil(self.skipWaiting()); });
@@ -54,7 +54,7 @@ self.addEventListener('notificationclick', function (event) {
 
   var work = [];
   if (data.tracking && data.tracking.type && data.tracking.storeId) {
-    work.push(fetch('https://push-retner.vercel.app/api/track-event', {
+    work.push(fetch('https://app.retner.ai/api/push/track-event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: data.tracking.type, storeId: data.tracking.storeId, event: 'click' })

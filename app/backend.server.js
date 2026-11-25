@@ -1,9 +1,10 @@
-// Calls from the Shopify app to the Retner SmartPush backend
-// (push-retner.vercel.app). Requests are authenticated with short-lived JWTs
-// signed with the Shopify app secret, which the backend also knows.
+// Calls from the Shopify app to the Retner backend (app.retner.ai), which
+// owns all push data. Requests are authenticated with short-lived JWTs signed
+// with this app's client secret; the backend knows it as PUSH_APP_SECRET.
 import jwt from "jsonwebtoken";
 
-const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+export const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://app.retner.ai").replace(/\/$/, "");
+const APP_API = `${BACKEND_URL}/api/push/app`;
 
 function secret() {
   const s = process.env.SHOPIFY_API_SECRET;
@@ -15,38 +16,61 @@ export function appToken(shop, expiresIn = "2m") {
   return jwt.sign({ shop, role: "app" }, secret(), { algorithm: "HS256", expiresIn });
 }
 
-// Link that logs the merchant into the dashboard (optionally on a given view,
-// with extra query params the dashboard understands, e.g. { segment: "cart_30d" }).
+// Merchant-facing Retner dashboard pages of the push channel. The merchant
+// logs in with their Retner account (no SSO from Shopify).
+const VIEWS = {
+  home: "/push",
+  campaigns: "/push/campaigns",
+  creator: "/push/campaigns/new",
+  automations: "/push/automations",
+  segments: "/push/segments",
+  subscribers: "/push/subscribers",
+  analytics: "/push/analytics",
+  settings: "/push/settings",
+};
 export function dashboardUrl(shop, view, extra) {
-  const token = jwt.sign({ shop, role: "admin" }, secret(), { algorithm: "HS256", expiresIn: "60m" });
-  const params = new URLSearchParams({ sso_token: token });
-  if (view) params.set("view", view);
+  const params = new URLSearchParams();
   for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
-  return `${BACKEND_URL}/store-admin?${params.toString()}`;
+  const qs = params.toString();
+  return `${BACKEND_URL}${VIEWS[view] || VIEWS.home}${qs ? `?${qs}` : ""}`;
 }
 
-// Uploads image bytes to the backend's media store; returns { ok, status, data: { success, url } }.
+async function parse(res) {
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  return { ok: res.ok, status: res.status, data };
+}
+
+// GET/POST JSON to /api/push/app/<path> as the given shop.
+export async function backendFetch(shop, path, { method = "GET", body } = {}) {
+  const res = await fetch(`${APP_API}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${appToken(shop)}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return parse(res);
+}
+
+// Uploads image bytes; returns { ok, status, data: { success, url } }.
 export async function backendUpload(shop, bytes, contentType, purpose) {
-  const res = await fetch(`${BACKEND_URL}/my-store/media?purpose=${encodeURIComponent(purpose || "")}`, {
+  const res = await fetch(`${APP_API}/media?purpose=${encodeURIComponent(purpose || "")}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${appToken(shop)}`, "Content-Type": contentType },
     body: bytes,
   });
-  let data = {};
-  try { data = await res.json(); } catch { data = {}; }
-  return { ok: res.ok, status: res.status, data };
+  return parse(res);
 }
 
-export async function backendFetch(shop, path, { method = "GET", body } = {}) {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${appToken(shop)}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
+// Forwards a raw storefront body (already verified by the app proxy) to the backend.
+export async function backendRelay(shop, path, text) {
+  const res = await fetch(`${APP_API}${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${appToken(shop)}`, "Content-Type": "application/json" },
+    body: text,
   });
-  let data = {};
-  try { data = await res.json(); } catch { data = {}; }
-  return { ok: res.ok, status: res.status, data };
+  return parse(res);
 }
