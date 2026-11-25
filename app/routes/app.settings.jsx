@@ -25,11 +25,11 @@ const MAX_UPLOAD = 2 * 1024 * 1024;
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const res = await backendFetch(session.shop, "/details");
+  const res = await backendFetch(session.shop, "/my-store/details");
   return json({
     store: res.ok && res.data.success ? res.data.store : null,
     storeId: session.shop.split(".")[0],
-    error: res.ok ? null : res.status === 404 ? "This store is not connected to Retner yet. Connect it in the Retner dashboard first." : "Could not load your settings. Please refresh the page.",
+    error: res.ok ? null : "Could not load your settings. Please refresh the page.",
   });
 };
 
@@ -47,9 +47,9 @@ export const action = async ({ request }) => {
     return json({ ok: true, uploadedUrl: res.data.url, message: "Logo uploaded. Click Save to use it." });
   }
 
-  const current = await backendFetch(session.shop, "/details");
+  const current = await backendFetch(session.shop, "/my-store/details");
   const store = current.ok && current.data.success ? current.data.store : {};
-  const res = await backendFetch(session.shop, "/update-settings", {
+  const res = await backendFetch(session.shop, "/my-store/update-settings", {
     method: "POST",
     body: {
       storeName: String(form.get("storeName") || store.store_name || ""),

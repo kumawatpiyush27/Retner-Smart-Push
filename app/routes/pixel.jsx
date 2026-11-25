@@ -1,9 +1,10 @@
 // POST https://retner-smart-push.vercel.app/pixel
 // Receives checkout_completed events from the Retner web pixel
-// (extensions/retner-pixel) and forwards them to the Retner backend. The
-// pixel runs in Shopify's sandbox and sends a plain-text JSON body.
+// (extensions/retner-pixel). The pixel runs in Shopify's sandbox and sends a
+// plain-text JSON body (no CORS preflight).
 import { json } from "@remix-run/node";
-import { BACKEND_URL } from "../backend.server";
+import prisma from "../db.server";
+import { ingestOrder, prismaDb } from "../tracking.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -20,18 +21,14 @@ export const action = async ({ request }) => {
 
   const text = await request.text();
   if (text.length > MAX_BODY) return json({ ok: false }, { status: 413, headers: CORS });
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ ok: false }, { status: 400, headers: CORS }); }
+
   try {
-    JSON.parse(text);
-  } catch {
-    return json({ ok: false }, { status: 400, headers: CORS });
-  }
-  try {
-    const res = await fetch(`${BACKEND_URL}/api/push/pixel`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: text });
-    let data = {};
-    try { data = await res.json(); } catch { data = { ok: res.ok }; }
-    return json(data, { status: res.status, headers: CORS });
+    const result = await ingestOrder(prismaDb(prisma), body);
+    return json({ ok: result.ok }, { status: result.status, headers: CORS });
   } catch (e) {
-    console.error("Pixel relay error:", e.message);
-    return json({ ok: false }, { status: 502, headers: CORS });
+    console.error("Pixel order error:", e.message);
+    return json({ ok: false }, { status: 500, headers: CORS });
   }
 };

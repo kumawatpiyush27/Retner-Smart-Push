@@ -25,7 +25,7 @@ function num(n) {
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const res = await backendFetch(session.shop, "/segments");
+  const res = await backendFetch(session.shop, "/my-store/segments");
   const segments = res.ok && res.data.success ? res.data.segments : [];
   // One dashboard link per segment: opens the campaign creator with that audience preselected.
   const sendUrls = Object.fromEntries(segments.map((s) => [s.key, dashboardUrl(session.shop, "creator", { segment: s.key })]));
@@ -33,7 +33,7 @@ export const loader = async ({ request }) => {
     segments,
     sendUrls,
     segmentsUrl: dashboardUrl(session.shop, "segments"),
-    error: res.ok && res.data.success ? null : res.status === 404 ? "This store is not connected to Retner yet. Connect it in the Retner dashboard first." : "Could not load segments. Please refresh the page.",
+    error: res.ok && res.data.success ? null : "Could not load segments. Please refresh the page.",
     loadedAt: new Date().toISOString(),
   });
 };
