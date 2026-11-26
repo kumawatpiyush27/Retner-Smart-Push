@@ -43,21 +43,6 @@ import {
 } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 
-// Legacy columns are added once per process, not on every request: each
-// ALTER takes a table lock and, with two concurrent page loads, exhausted the
-// Prisma connection pool ("Something went wrong" in the admin).
-let columnsReady = null;
-function ensureStoreColumns() {
-  if (!columnsReady) {
-    columnsReady = (async () => {
-      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
-      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT`;
-      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS direct_prompt_enabled BOOLEAN DEFAULT FALSE`;
-    })().catch((e) => { columnsReady = null; throw e; });
-  }
-  return columnsReady;
-}
-
 export const loader = async ({ request }) => {
   const { admin, session, scopes } = await authenticate.admin(request);
   const shopHandle = session.shop.split('.')[0];
@@ -86,21 +71,19 @@ export const loader = async ({ request }) => {
   // The storefront check is network-bound; start it now and collect it after the DB and backend work.
   const pagePromise = inspectStorefront(session.shop);
   try {
-    await ensureStoreColumns();
 
     // stores.store_name starts as the shop handle ("2xnutrition1"), which then
     // shows up in notifications as {store_name}. Use the real shop name unless
     // the merchant already set their own in the dashboard.
     const shopName = typeof shop?.name === "string" ? shop.name.trim().slice(0, 200) : "";
-    if (shopName) {
-      await prisma.$executeRaw`UPDATE stores SET store_name = ${shopName}
-        WHERE store_id = ${shopHandle} AND (store_name IS NULL OR store_name = '' OR store_name = store_id)`;
-    }
-
-    const result = await prisma.$queryRaw`SELECT is_onboarded, logo_url FROM stores WHERE store_id = ${shopHandle}`;
+    const result = await prisma.$queryRaw`SELECT is_onboarded, logo_url, store_name FROM stores WHERE store_id = ${shopHandle}`;
     if (result && result.length > 0) {
       isOnboarded = result[0].is_onboarded === true;
       savedLogo = result[0].logo_url || "";
+      const current = result[0].store_name;
+      if (shopName && (!current || current === shopHandle)) {
+        await prisma.$executeRaw`UPDATE stores SET store_name = ${shopName} WHERE store_id = ${shopHandle}`;
+      }
     }
 
     if (isOnboarded) {
@@ -110,7 +93,10 @@ export const loader = async ({ request }) => {
           backendFetch(session.shop, `/my-store/automations`),
           backendFetch(session.shop, `/my-store/tips?surface=app&n=3`),
         ]);
-        if (ideasRes.ok && ideasRes.data && ideasRes.data.success) ideas = { items: ideasRes.data.items || [], day: ideasRes.data.day };
+        if (ideasRes.ok && ideasRes.data && ideasRes.data.success) {
+          ideas = { items: ideasRes.data.items || [], day: ideasRes.data.day };
+          if (ideas.items.length) backendFetch(session.shop, "/my-store/tips/shown", { method: "POST", body: { ids: ideas.items.map((t) => t.id), surface: "app" } }).catch(() => {});
+        }
         if (statsRes.ok && statsRes.data && statsRes.data.success !== false) {
           stats = statsRes.data;
           statsLoaded = true;
@@ -238,7 +224,6 @@ export default function Index() {
   const tipFetcher = useFetcher();
   const [wanted, setWanted] = useState({});
   const tipEvent = (id, kind) => tipFetcher.submit({ actionType: "tip_event", tip: String(id), kind }, { method: "POST", action: "/app" });
-  useEffect(() => { (ideas?.items || []).forEach((t) => tipEvent(t.id, "shown")); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const [currentStep, setCurrentStep] = useState(0);
