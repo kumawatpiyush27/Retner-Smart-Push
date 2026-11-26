@@ -40,6 +40,23 @@ export async function storefrontStatus(storeId, health, { db, now = Date.now() }
   return { known: true, live: fresh || activity > 0, lastSeen: lastSeen ? lastSeen.toISOString() : null };
 }
 
+// A password-protected online store (new/dev stores) redirects every
+// visitor to /password, where theme app embeds do not run and the app proxy
+// is not reachable, so no heartbeat can ever arrive. Detected with one
+// redirect-only request; false when the store cannot be reached in time.
+export async function storefrontPasswordProtected(shop) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000);
+    const res = await fetch(`https://${shop}/`, { method: "GET", redirect: "manual", signal: ctrl.signal, headers: { "User-Agent": "RetnerSmartPush/1.0 (+https://retner.ai)" } });
+    clearTimeout(t);
+    const loc = res.headers.get("location") || "";
+    return (res.status >= 300 && res.status < 400 && /\/password(\?|$)/.test(loc)) || res.url?.includes("/password");
+  } catch {
+    return false;
+  }
+}
+
 // Opens the theme editor with the Retner app embed (blocks/popup.liquid)
 // switched on. Format: activateAppId={client_id}/{block file name}.
 export function themeEditorUrl(shop) {

@@ -7,7 +7,7 @@ import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText } from "../components/PlanPrompts";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
-import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
+import { storefrontStatus, storefrontPasswordProtected, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
 import {
   Page,
@@ -123,6 +123,8 @@ export const loader = async ({ request }) => {
   const ssoUrl = dashboardUrl(session.shop);
   const tourUrl = dashboardUrl(session.shop, "home", { tour: 1 });
   const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) });
+  // Only worth checking when nothing has been seen: a password page explains the silence.
+  if (!storefront.live) storefront.passwordProtected = await storefrontPasswordProtected(session.shop);
   const themeUrl = themeEditorUrl(session.shop);
 
   const entitlements = stats?.entitlements || null;
@@ -255,10 +257,17 @@ export default function Index() {
               <p>{trialText(entitlements.trial)}</p>
             </Banner>
           )}
-          {storefront?.known && !storefront.live && (
+          {storefront?.known && !storefront.live && storefront.passwordProtected && (
+            <Banner tone="warning" title="Your online store is password-protected"
+              action={{ content: "Open the store", url: `https://${shopDomain}/`, external: true }}
+              secondaryAction={{ content: "Turn on in theme editor", onAction: openThemeEditor }}>
+              <p>Visitors land on the password page, where the Retner app embed does not run, so we cannot see it yet. Open your store with the password once (or remove the password under Online Store → Preferences) and the status updates within a minute.</p>
+            </Banner>
+          )}
+          {storefront?.known && !storefront.live && !storefront.passwordProtected && (
             <Banner tone="critical" title="Retner is not running on your store"
               action={{ content: "Turn on in theme editor", onAction: openThemeEditor }}>
-              <p>We have not seen Retner load on your storefront for a few days, so no new subscribers are being collected and carts are not tracked. In the theme editor, switch on <b>Push Notification Popup</b> under App embeds, then click Save.</p>
+              <p>We have not seen Retner load on your storefront for a few days, so no new subscribers are being collected and carts are not tracked. In the theme editor, switch on <b>Retner SmartPush</b> under App embeds, click Save, then open your store once.</p>
             </Banner>
           )}
           {!statsLoaded && (
@@ -570,6 +579,11 @@ export default function Index() {
               <Banner tone="success" title="Retner is live on your storefront">
                 <p>We have seen the app embed load on your store. You can continue.</p>
               </Banner>
+            ) : storefront?.passwordProtected ? (
+              <Banner tone="warning" title="Your online store is password-protected, so we cannot see the embed yet"
+                action={{ content: "Open the store with the password", url: `https://${shopDomain}/`, external: true }}>
+                <p>Even with the embed switched on, visitors land on the password page where app embeds do not run. After you switch it on and save, open your store once and enter the storefront password (Online Store → Preferences), then click <b>Check again</b>. Removing the password also works.</p>
+              </Banner>
             ) : (
               <Banner tone={storefront?.known ? "warning" : "info"} title={storefront?.known ? "Not seen on your storefront yet" : "Waiting for your storefront"}>
                 <p>Open the theme editor, switch on <b>Retner SmartPush</b> under <b>App embeds</b>, click <b>Save</b>, then open your store once and come back here.</p>
@@ -637,7 +651,7 @@ export default function Index() {
       case 4: {
         const live = storefront?.known && storefront.live;
         const rows = [
-          ["App embed on your storefront", live, live ? "Live" : "Not seen yet · turn it on in the theme editor"],
+          ["App embed on your storefront", live, live ? "Live" : storefront?.passwordProtected ? "Not verified · store is password-protected" : "Not seen yet · turn it on in the theme editor"],
           ["Store name", !!storeName.trim(), storeName || "Not set"],
           ["Logo", !!logoUrl, logoUrl ? "Set" : "Default icon will be used"],
           ["Contact email", !!storeEmail, storeEmail || "Optional"],
