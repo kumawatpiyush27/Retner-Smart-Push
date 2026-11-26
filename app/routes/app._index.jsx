@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator } from "@remix-run/react";
+import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator, useFetcher } from "@remix-run/react";
 import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
@@ -63,6 +63,7 @@ export const loader = async ({ request }) => {
 
   let isOnboarded = false;
   let savedLogo = "";
+  let ideas = { items: [], day: null };
   let stats = { subscribers: 0, campaigns: 0, recentCampaigns: [], totalRevenue: 0, totalImpressions: 0, totalClicks: 0 };
   let automationData = null;
   // false = the numbers could not be fetched; the page shows "—" instead of a
@@ -91,10 +92,12 @@ export const loader = async ({ request }) => {
 
     if (isOnboarded) {
       try {
-        const [statsRes, autoRes] = await Promise.all([
+        const [statsRes, autoRes, ideasRes] = await Promise.all([
           backendFetch(session.shop, `/my-store/stats`),
           backendFetch(session.shop, `/my-store/automations`),
+          backendFetch(session.shop, `/my-store/tips?surface=app&n=3`),
         ]);
+        if (ideasRes.ok && ideasRes.data && ideasRes.data.success) ideas = { items: ideasRes.data.items || [], day: ideasRes.data.day };
         if (statsRes.ok && statsRes.data && statsRes.data.success !== false) {
           stats = statsRes.data;
           statsLoaded = true;
@@ -144,7 +147,18 @@ export const loader = async ({ request }) => {
   const themeUrl = themeEditorUrl(session.shop);
 
   const entitlements = stats?.entitlements || null;
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, shopHandle, automationData, entitlements, wizard };
+  // Each idea's button: inside the app where the page exists, otherwise the dashboard page (templates open the creator prefilled).
+  const ideaLinks = Object.fromEntries(ideas.items.map((t) => {
+    const p = t.cta_params || {};
+    const internal = { automations: "/app/additional", settings: "/app/settings", segments: "/app/segments", plan: "/app/plan" };
+    let href, external = false;
+    if (t.cta_view === "theme") { href = themeUrl; external = true; }
+    else if (t.cta_view === "creator") { href = dashboardUrl(session.shop, "creator", p.title || p.msg ? { tip: t.id } : {}); external = true; }
+    else if (internal[t.cta_view]) href = internal[t.cta_view];
+    else if (t.cta_view) { href = dashboardUrl(session.shop, t.cta_view); external = true; }
+    return [t.id, { href, external }];
+  }));
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, shopHandle, automationData, entitlements, wizard, ideas, ideaLinks };
 };
 
 export const action = async ({ request }) => {
@@ -152,6 +166,10 @@ export const action = async ({ request }) => {
   const shopHandle = session.shop.split('.')[0];
   const formData = await request.formData();
 
+  if (formData.get("actionType") === "tip_event") {
+    await backendFetch(session.shop, `/my-store/tips/${encodeURIComponent(String(formData.get("tip") || ""))}/event`, { method: "POST", body: { kind: String(formData.get("kind") || "clicked"), surface: "app" } });
+    return json({ ok: true });
+  }
   if (formData.get("actionType") === "dismiss_prompt") {
     const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(formData.get("key") || "") } });
     return json({ ok: !!(res.ok && res.data.success), closes: true });
@@ -199,8 +217,12 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, automationData, entitlements, wizard } = useLoaderData();
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, automationData, entitlements, wizard, ideas, ideaLinks } = useLoaderData();
   const result = useActionData();
+  const tipFetcher = useFetcher();
+  const [wanted, setWanted] = useState({});
+  const tipEvent = (id, kind) => tipFetcher.submit({ actionType: "tip_event", tip: String(id), kind }, { method: "POST", action: "/app" });
+  useEffect(() => { (ideas?.items || []).forEach((t) => tipEvent(t.id, "shown")); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const [currentStep, setCurrentStep] = useState(0);
@@ -526,6 +548,42 @@ export default function Index() {
               </Card>
             </Layout.Section>
           </Layout>
+
+          {/* ── IDEAS FOR YOU ── */}
+          {ideas?.items?.length > 0 && (
+            <Layout>
+              <Layout.Section>
+                <Card>
+                  <BlockStack gap="300">
+                    <BlockStack gap="050">
+                      <Text variant="headingMd" as="h3">Ideas for you</Text>
+                      <Text tone="subdued" variant="bodySm">{ideas.day !== null && ideas.day <= 3 ? "Your first days: do these in order." : "Fresh every day. Tap one to try it."}</Text>
+                    </BlockStack>
+                    <InlineGrid columns={{ xs: 1, md: 3 }} gap="400">
+                      {ideas.items.map((t) => {
+                        const link = ideaLinks[t.id] || {};
+                        const label = { onboarding: "Set-up step", template: "Ready template", tip: "Writing tip", feature: "Feature", idea: "Idea", season: "Seasonal", coming_soon: "Coming soon" }[t.kind] || t.kind;
+                        return (
+                          <Box key={t.id} background={t.kind === "onboarding" ? "bg-surface-info" : "bg-surface-secondary"} padding="300" borderRadius="200">
+                            <BlockStack gap="200">
+                              <Badge tone={t.kind === "onboarding" ? "info" : t.kind === "template" || t.kind === "season" ? "success" : undefined}>{label}</Badge>
+                              <Text fontWeight="semibold">{t.title}</Text>
+                              <Text tone="subdued" variant="bodySm">{t.body}</Text>
+                              {t.kind === "coming_soon" ? (
+                                <Button size="slim" disabled={!!wanted[t.id]} onClick={() => { setWanted((w) => ({ ...w, [t.id]: true })); tipEvent(t.id, "wanted"); }}>{wanted[t.id] ? "Noted, thanks" : t.cta_label || "I want this"}</Button>
+                              ) : t.cta_label && link.href ? (
+                                <Button size="slim" variant={t.kind === "onboarding" ? "primary" : "secondary"} url={link.href} external={link.external} onClick={() => tipEvent(t.id, "clicked")}>{t.cta_label}</Button>
+                              ) : null}
+                            </BlockStack>
+                          </Box>
+                        );
+                      })}
+                    </InlineGrid>
+                  </BlockStack>
+                </Card>
+              </Layout.Section>
+            </Layout>
+          )}
 
           {/* ── GUIDED TOUR ── */}
           <Layout>
