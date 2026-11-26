@@ -3,7 +3,7 @@ import { useLoaderData, useSubmit } from "@remix-run/react";
 import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
-import { backendFetch, dashboardUrl, retnerDashboardUrl } from "../backend.server";
+import { backendFetch, dashboardUrl } from "../backend.server";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
@@ -96,11 +96,10 @@ export const loader = async ({ request }) => {
   } catch (e) { console.log("DB/Stats Error", e); }
 
   const ssoUrl = dashboardUrl(session.shop);
-  const retnerUrl = retnerDashboardUrl(session.shop);
   const storefront = isOnboarded ? await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) }) : { known: false };
   const themeUrl = themeEditorUrl(session.shop);
 
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, retnerUrl, shopHandle, automationData };
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
 };
 
 export const action = async ({ request }) => {
@@ -125,8 +124,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, retnerUrl, automationData } = useLoaderData();
-  const openRetner = () => window.open(retnerUrl, "_blank");
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -168,7 +166,6 @@ export default function Index() {
       <Page>
         <TitleBar title="Dashboard">
           <button variant="primary" onClick={openDashboard}>Go to Full Dashboard ↗</button>
-          <button onClick={openRetner}>Open in Retner ↗</button>
         </TitleBar>
 
         <BlockStack gap="600">
@@ -323,7 +320,6 @@ export default function Index() {
                     <Text variant="headingMd">Quick Actions</Text>
                     <Divider />
                     <Button fullWidth onClick={openDashboard} icon={NotificationIcon}>Send Campaign Now</Button>
-                    <Button fullWidth onClick={openRetner}>Manage in Retner ↗</Button>
                     <Button fullWidth onClick={openAutomations} icon={CartAbandonedIcon}>Manage Automations</Button>
                     <Button fullWidth onClick={openThemeEditor} icon={PaintBrushFlatIcon}>Open Theme Editor</Button>
                   </BlockStack>

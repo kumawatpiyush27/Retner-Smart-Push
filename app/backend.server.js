@@ -25,18 +25,6 @@ export function dashboardUrl(shop, view, extra) {
   return `${BACKEND_URL}/store-admin?${params.toString()}`;
 }
 
-// The same push pages inside the Retner platform (client/src/pages/Push). The
-// token signs the merchant into their push account there; it is the same
-// store token the SmartPush backend accepts, so no Retner login is needed.
-const RETNER_URL = (process.env.RETNER_DASHBOARD_URL || "https://app.retner.ai").replace(/\/$/, "");
-const RETNER_VIEWS = { home: "/push", campaigns: "/push/campaigns", creator: "/push/campaigns/new", automations: "/push/automations", segments: "/push/segments", settings: "/push/settings", analytics: "/push/analytics" };
-export function retnerDashboardUrl(shop, view, extra) {
-  const token = jwt.sign({ shop, role: "admin" }, secret(), { algorithm: "HS256", expiresIn: "7d" });
-  const params = new URLSearchParams({ sso_token: token });
-  for (const [k, v] of Object.entries(extra || {})) if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
-  return `${RETNER_URL}${RETNER_VIEWS[view] || RETNER_VIEWS.home}?${params.toString()}`;
-}
-
 // Uploads image bytes to the backend's media store; returns { ok, status, data: { success, url } }.
 export async function backendUpload(shop, bytes, contentType, purpose) {
   const res = await fetch(`${BACKEND_URL}/my-store/media?purpose=${encodeURIComponent(purpose || "")}`, {
