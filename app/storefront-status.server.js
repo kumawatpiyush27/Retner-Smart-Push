@@ -50,7 +50,7 @@ export async function inspectStorefront(shop) {
   const out = { embed: null, passwordProtected: false, logo: "", title: "" };
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
+    const t = setTimeout(() => ctrl.abort(), 5000);
     const headers = { "User-Agent": "Mozilla/5.0 (compatible; RetnerSmartPush/1.0; +https://retner.ai)", Accept: "text/html" };
     // Follow the store's own redirects (myshopify.com → primary domain), but
     // stop at the password page: that is the signal we want.

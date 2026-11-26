@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator, useFetcher } from "@remix-run/react";
 import { json } from "@remix-run/node";
-import { PrismaClient } from "@prisma/client";
+import prisma from "../db.server";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
@@ -43,7 +43,20 @@ import {
 } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 
-const prisma = new PrismaClient();
+// Legacy columns are added once per process, not on every request: each
+// ALTER takes a table lock and, with two concurrent page loads, exhausted the
+// Prisma connection pool ("Something went wrong" in the admin).
+let columnsReady = null;
+function ensureStoreColumns() {
+  if (!columnsReady) {
+    columnsReady = (async () => {
+      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
+      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT`;
+      await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS direct_prompt_enabled BOOLEAN DEFAULT FALSE`;
+    })().catch((e) => { columnsReady = null; throw e; });
+  }
+  return columnsReady;
+}
 
 export const loader = async ({ request }) => {
   const { admin, session, scopes } = await authenticate.admin(request);
@@ -70,10 +83,10 @@ export const loader = async ({ request }) => {
   // misleading 0.
   let statsLoaded = false;
 
+  // The storefront check is network-bound; start it now and collect it after the DB and backend work.
+  const pagePromise = inspectStorefront(session.shop);
   try {
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS is_onboarded BOOLEAN DEFAULT FALSE`;
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url TEXT`;
-    await prisma.$executeRaw`ALTER TABLE stores ADD COLUMN IF NOT EXISTS direct_prompt_enabled BOOLEAN DEFAULT FALSE`;
+    await ensureStoreColumns();
 
     // stores.store_name starts as the shop handle ("2xnutrition1"), which then
     // shows up in notifications as {store_name}. Use the real shop name unless
@@ -134,12 +147,15 @@ export const loader = async ({ request }) => {
   const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) });
   // Read the storefront page itself: the embed's markup proves it is on, no
   // visitor needed (and it explains a password page). Also prefills the logo.
-  const page = await inspectStorefront(session.shop);
+  const page = await pagePromise;
   storefront.passwordProtected = page.passwordProtected;
   storefront.embedInTheme = page.embed;
   if (page.embed === true) {
-    storefront.known = true; storefront.live = true;
-    recordStorefrontHeartbeat(shopHandle, prismaDb(prisma)).catch(() => {});
+    storefront.known = true;
+    if (!storefront.live) {
+      storefront.live = true;
+      try { await recordStorefrontHeartbeat(shopHandle, prismaDb(prisma)); } catch (e) { /* status already decided */ }
+    }
   } else if (page.embed === false) {
     storefront.known = true; storefront.live = false;
   }
