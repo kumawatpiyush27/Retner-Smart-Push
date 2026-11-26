@@ -4,6 +4,8 @@ import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, dashboardUrl } from "../backend.server";
+import PlanPrompts, { trialText } from "../components/PlanPrompts";
+import GettingStartedGuide from "../components/GettingStartedGuide";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
@@ -99,7 +101,9 @@ export const loader = async ({ request }) => {
   const storefront = isOnboarded ? await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) }) : { known: false };
   const themeUrl = themeEditorUrl(session.shop);
 
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData };
+  const entitlements = stats?.entitlements || null;
+  const guideUrls = { creator: dashboardUrl(session.shop, "creator"), analytics: dashboardUrl(session.shop, "analytics") };
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData, entitlements, guideUrls };
 };
 
 export const action = async ({ request }) => {
@@ -107,6 +111,15 @@ export const action = async ({ request }) => {
   const shopHandle = session.shop.split('.')[0];
   const formData = await request.formData();
 
+  if (formData.get("actionType") === "extend_trial") {
+    const res = await backendFetch(session.shop, "/my-store/trial/extend", { method: "POST", body: {} });
+    if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not extend the trial." });
+    return json({ ok: true, closes: true, entitlements: res.data.entitlements });
+  }
+  if (formData.get("actionType") === "dismiss_prompt") {
+    const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(formData.get("key") || "") } });
+    return json({ ok: !!(res.ok && res.data.success), closes: true });
+  }
   if (formData.get("actionType") === "complete_setup") {
     const logoUrl = formData.get("logoUrl");
     try {
@@ -124,7 +137,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData } = useLoaderData();
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData, entitlements, guideUrls } = useLoaderData();
   const [currentStep, setCurrentStep] = useState(0);
   const [logoUrl, setLogoUrl] = useState(savedLogo || "");
   const submit = useSubmit();
@@ -168,7 +181,13 @@ export default function Index() {
           <button variant="primary" onClick={openDashboard}>Go to Full Dashboard ↗</button>
         </TitleBar>
 
+        <PlanPrompts entitlements={entitlements} action="/app" />
         <BlockStack gap="600">
+          {entitlements?.trial?.active && (
+            <Banner tone="info" title={`Free trial · ${entitlements.trial.days_left} day${entitlements.trial.days_left === 1 ? "" : "s"} left`} action={{ content: "See plans", url: "/app/plan" }}>
+              <p>{trialText(entitlements.trial)}</p>
+            </Banner>
+          )}
           {storefront?.known && !storefront.live && (
             <Banner tone="critical" title="Retner is not running on your store"
               action={{ content: "Turn on in theme editor", onAction: openThemeEditor }}>
@@ -240,21 +259,23 @@ export default function Index() {
                   <BlockStack gap="300">
                     <InlineStack align="space-between" blockAlign="end">
                       <BlockStack gap="050">
-                        <Text variant="headingMd">Monthly notification limit</Text>
+                        <Text variant="headingMd">{stats.usage.trial?.active ? "Impressions this month (free trial)" : "Monthly impressions"}</Text>
                         <Text tone="subdued" variant="bodySm">
                           Resets on {new Date(stats.usage.resets_on).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                         </Text>
                       </BlockStack>
                       <Text variant="headingLg">
-                        {Number(stats.usage.used).toLocaleString('en-IN')} / {Number(stats.usage.limit).toLocaleString('en-IN')}
+                        {Number(stats.usage.used).toLocaleString('en-IN')} / {stats.usage.limit === null ? "∞" : Number(stats.usage.limit).toLocaleString('en-IN')}
                       </Text>
                     </InlineStack>
                     <ProgressBar progress={Math.min(100, stats.usage.percent)} size="small"
                       tone={stats.usage.percent >= 100 ? "critical" : stats.usage.percent >= 80 ? "highlight" : "primary"} />
                     <Text tone={stats.usage.percent >= 100 ? "critical" : "subdued"} variant="bodySm">
-                      {stats.usage.percent >= 100
-                        ? "You have used this month's limit. Contact us to increase it."
-                        : `${Number(stats.usage.remaining).toLocaleString('en-IN')} notifications left this month`}
+                      {stats.usage.limit === null
+                        ? (stats.usage.trial?.active ? `Unlimited until ${new Date(stats.usage.trial.ends_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, then the ${stats.usage.plan?.name || "Free"} plan.` : "Unlimited impressions on your plan.")
+                        : stats.usage.percent >= 100
+                          ? "You have used this month's free impressions. Upgrade to keep sending."
+                          : `${Number(stats.usage.remaining).toLocaleString('en-IN')} impressions left this month`}
                     </Text>
                   </BlockStack>
                 </Card>
@@ -416,6 +437,13 @@ export default function Index() {
                   </BlockStack>
                 </BlockStack>
               </Card>
+            </Layout.Section>
+          </Layout>
+
+          {/* ── STEP-BY-STEP GUIDE ── */}
+          <Layout>
+            <Layout.Section>
+              <GettingStartedGuide themeUrl={themeUrl} dashboardUrls={guideUrls} />
             </Layout.Section>
           </Layout>
 

@@ -25,20 +25,28 @@ function num(n) {
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const res = await backendFetch(session.shop, "/my-store/segments");
+  const [res, entRes] = await Promise.all([
+    backendFetch(session.shop, "/my-store/segments"),
+    backendFetch(session.shop, "/my-store/entitlements"),
+  ]);
   const segments = res.ok && res.data.success ? res.data.segments : [];
+  // Free plan: counts are visible, the segment cards are blurred until an upgrade (or during the trial).
+  const entitlements = entRes.ok && entRes.data.success ? entRes.data.entitlements : null;
+  const locked = !!entitlements && entitlements.segments_unlocked === false;
   // One dashboard link per segment: opens the campaign creator with that audience preselected.
   const sendUrls = Object.fromEntries(segments.map((s) => [s.key, dashboardUrl(session.shop, "creator", { segment: s.key })]));
   return json({
     segments,
     sendUrls,
     segmentsUrl: dashboardUrl(session.shop, "segments"),
+    locked,
+    trial: entitlements?.trial || null,
     error: res.ok && res.data.success ? null : "Could not load segments. Please refresh the page.",
     loadedAt: new Date().toISOString(),
   });
 };
 
-function SegmentCard({ segment, total, sendUrl }) {
+function SegmentCard({ segment, total, sendUrl, locked }) {
   const n = Number(segment.count) || 0;
   const pct = total ? Math.round((n / total) * 100) : 0;
   return (
@@ -53,16 +61,22 @@ function SegmentCard({ segment, total, sendUrl }) {
           <Text tone="subdued" variant="bodySm">{segment.key === "all" ? "subscribers" : `${pct}% of all`}</Text>
         </InlineStack>
         <ProgressBar progress={Math.min(100, pct)} size="small" tone="primary" />
-        <Button variant={n ? "primary" : "secondary"} disabled={!n} url={n ? sendUrl : undefined} external>
-          Send campaign
-        </Button>
+        {locked ? (
+          <Button url="/app/plan" variant="secondary">Unlock your plan</Button>
+        ) : (
+          <Button variant={n ? "primary" : "secondary"} disabled={!n} url={n ? sendUrl : undefined} external>
+            Send campaign
+          </Button>
+        )}
       </BlockStack>
     </Card>
   );
 }
 
 export default function SegmentsPage() {
-  const { segments, sendUrls, segmentsUrl, error, loadedAt } = useLoaderData();
+  const { segments, sendUrls, segmentsUrl, error, loadedAt, locked, trial } = useLoaderData();
+  // Blurred, non-interactive grid behind the unlock banner.
+  const lockStyle = locked ? { filter: "blur(5px)", pointerEvents: "none", userSelect: "none" } : undefined;
   const revalidator = useRevalidator();
   const byKey = Object.fromEntries(segments.map((s) => [s.key, s]));
   const total = Number(byKey.all?.count) || 0;
@@ -82,6 +96,15 @@ export default function SegmentsPage() {
         {error && (
           <Layout.Section>
             <Banner tone="critical">{error}</Banner>
+          </Layout.Section>
+        )}
+        {locked && (
+          <Layout.Section>
+            <Banner tone="warning" title="Unlock your plan to use segments" action={{ content: "Unlock your plan", url: "/app/plan" }}>
+              <p>
+                Segments are included in the <b>Growth</b> ($30/month) and <b>Unlimited</b> ($50/month) plans{trial?.ends_at ? ` and were part of your free trial until ${new Date(trial.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}. Your counts keep updating meanwhile; upgrade to send campaigns to a segment.
+              </p>
+            </Banner>
           </Layout.Section>
         )}
 
@@ -107,9 +130,11 @@ export default function SegmentsPage() {
           <Layout.Section>
             <BlockStack gap="300">
               <Text variant="headingMd" as="h2">Behaviour</Text>
-              <InlineGrid columns={{ xs: 1, sm: 2, lg: 3 }} gap="400">
-                {behaviour.map((s) => <SegmentCard key={s.key} segment={s} total={total} sendUrl={sendUrls[s.key]} />)}
-              </InlineGrid>
+              <div style={lockStyle} aria-hidden={locked || undefined}>
+                <InlineGrid columns={{ xs: 1, sm: 2, lg: 3 }} gap="400">
+                  {behaviour.map((s) => <SegmentCard key={s.key} segment={s} total={total} sendUrl={sendUrls[s.key]} locked={locked} />)}
+                </InlineGrid>
+              </div>
             </BlockStack>
           </Layout.Section>
         )}
@@ -118,9 +143,11 @@ export default function SegmentsPage() {
           <Layout.Section>
             <BlockStack gap="300">
               <Text variant="headingMd" as="h2">Browser &amp; device</Text>
-              <InlineGrid columns={{ xs: 1, sm: 2, lg: 4 }} gap="400">
-                {browser.map((s) => <SegmentCard key={s.key} segment={s} total={total} sendUrl={sendUrls[s.key]} />)}
-              </InlineGrid>
+              <div style={lockStyle} aria-hidden={locked || undefined}>
+                <InlineGrid columns={{ xs: 1, sm: 2, lg: 4 }} gap="400">
+                  {browser.map((s) => <SegmentCard key={s.key} segment={s} total={total} sendUrl={sendUrls[s.key]} locked={locked} />)}
+                </InlineGrid>
+              </div>
             </BlockStack>
           </Layout.Section>
         )}
@@ -133,6 +160,7 @@ export default function SegmentsPage() {
                 <List.Item>Nothing to set up: segments are recalculated from live data every time you open this page or the campaign creator.</List.Item>
                 <List.Item>A subscriber can be in several segments at once; the same person is never sent one campaign twice.</List.Item>
                 <List.Item>"Added to cart" and "Bought recently" need Retner running on your storefront (turned on in the theme editor).</List.Item>
+                <List.Item>Segments are included in the Growth and Unlimited plans, and in your free trial. On the Free plan you can still see the counts.</List.Item>
               </List>
               <Box>
                 <Button onClick={() => window.open(segmentsUrl, "_blank")}>Open segments in the dashboard</Button>
