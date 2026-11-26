@@ -13,21 +13,17 @@ import {
   Divider,
   Checkbox,
   Banner,
-  DropZone,
-  Thumbnail,
-  Button,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, backendUpload } from "../backend.server";
-
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_UPLOAD = 2 * 1024 * 1024;
+import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
-  const res = await backendFetch(session.shop, "/my-store/details");
+  const [res, mediaRes] = await Promise.all([backendFetch(session.shop, "/my-store/details"), backendFetch(session.shop, "/my-store/media?limit=60")]);
   return json({
     store: res.ok && res.data.success ? res.data.store : null,
+    library: mediaRes.ok && mediaRes.data.success ? mediaRes.data.images : [],
     storeId: session.shop.split(".")[0],
     error: res.ok ? null : "Could not load your settings. Please refresh the page.",
   });
@@ -63,7 +59,7 @@ export const action = async ({ request }) => {
 };
 
 export default function SettingsPage() {
-  const { store, storeId, error } = useLoaderData();
+  const { store, storeId, error, library } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -74,18 +70,11 @@ export default function SettingsPage() {
   const [logoUrl, setLogoUrl] = useState(store?.logo_url || "");
   const [storeEmail, setStoreEmail] = useState(store?.store_email || "");
   const [directPromptEnabled, setDirectPromptEnabled] = useState(!!store?.direct_prompt_enabled);
-  const [fileError, setFileError] = useState("");
-
   useEffect(() => {
     if (result?.uploadedUrl) setLogoUrl(result.uploadedUrl);
   }, [result]);
 
-  const handleDrop = (_dropped, accepted, rejected) => {
-    setFileError("");
-    if (rejected.length) return setFileError("Only JPG, PNG and WebP images are supported.");
-    const file = accepted[0];
-    if (!file) return;
-    if (file.size > MAX_UPLOAD) return setFileError("Image is too large. The maximum is 2 MB.");
+  const uploadLogo = (file) => {
     const data = new FormData();
     data.append("intent", "upload_logo");
     data.append("file", file);
@@ -114,20 +103,7 @@ export default function SettingsPage() {
               <BlockStack gap="400">
                 <Text variant="headingMd" as="h2">Branding</Text>
                 <TextField label="Store name" value={storeName} onChange={setStoreName} autoComplete="off" maxLength={100} />
-                <BlockStack gap="200">
-                  <Text as="p" fontWeight="medium">Notification logo</Text>
-                  <InlineStack gap="400" blockAlign="center" wrap={false}>
-                    <Thumbnail source={logoUrl || "https://cdn-icons-png.flaticon.com/512/733/733585.png"} alt="Logo" size="large" />
-                    <Box minWidth="260px" width="100%">
-                      <DropZone accept="image/jpeg,image/png,image/webp" type="image" allowMultiple={false} onDrop={handleDrop} disabled={uploading}>
-                        <DropZone.FileUpload actionTitle={uploading ? "Uploading…" : "Upload logo"} actionHint="JPG, PNG or WebP · up to 2 MB · square works best" />
-                      </DropZone>
-                    </Box>
-                  </InlineStack>
-                  {fileError && <Text tone="critical">{fileError}</Text>}
-                  <TextField label="Or paste an image link" value={logoUrl} onChange={setLogoUrl} autoComplete="off" placeholder="https://…"
-                    helpText="Shown as the icon of every notification." connectedRight={logoUrl ? <Button onClick={() => setLogoUrl("")}>Remove</Button> : null} />
-                </BlockStack>
+                <ImagePicker label="Notification logo (shown as the icon of every notification)" value={logoUrl} onChange={setLogoUrl} library={library} onUpload={uploadLogo} uploading={uploading} hint="JPG, PNG or WebP · up to 2 MB · square works best" />
               </BlockStack>
             </Card>
           </Layout.Section>

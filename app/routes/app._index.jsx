@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { useLoaderData, useSubmit } from "@remix-run/react";
+import { useEffect, useState } from "react";
+import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator } from "@remix-run/react";
 import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
-import { backendFetch, dashboardUrl } from "../backend.server";
+import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText } from "../components/PlanPrompts";
-import GettingStartedGuide from "../components/GettingStartedGuide";
+import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
@@ -25,6 +25,7 @@ import {
   Banner,
   InlineGrid,
   Badge,
+  Checkbox,
 } from "@shopify/polaris";
 import {
   StarIcon,
@@ -97,13 +98,35 @@ export const loader = async ({ request }) => {
     }
   } catch (e) { console.log("DB/Stats Error", e); }
 
+  // Setup wizard (not onboarded yet): make sure the store row exists so the
+  // branding/opt-in steps can save, then load what is already set.
+  let wizard = null;
+  if (!isOnboarded) {
+    try {
+      await prisma.$executeRaw`INSERT INTO stores (store_id, store_name, is_onboarded) VALUES (${shopHandle}, ${shopHandle}, false) ON CONFLICT (store_id) DO NOTHING`;
+      const [detailsRes, mediaRes, autoRes] = await Promise.all([
+        backendFetch(session.shop, "/my-store/details"),
+        backendFetch(session.shop, "/my-store/media?limit=60"),
+        backendFetch(session.shop, "/my-store/automations"),
+      ]);
+      const d = detailsRes.ok && detailsRes.data.success ? detailsRes.data.store : {};
+      if (autoRes.ok && autoRes.data && autoRes.data.success) automationData = autoRes.data;
+      wizard = {
+        storeName: d.store_name && d.store_name !== shopHandle ? d.store_name : (shop.name || ""),
+        logoUrl: d.logo_url || savedLogo || "",
+        storeEmail: d.store_email || "",
+        directPromptEnabled: !!d.direct_prompt_enabled,
+        library: mediaRes.ok && mediaRes.data.success ? mediaRes.data.images : [],
+      };
+    } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: "", directPromptEnabled: false, library: [] }; }
+  }
   const ssoUrl = dashboardUrl(session.shop);
-  const storefront = isOnboarded ? await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) }) : { known: false };
+  const tourUrl = dashboardUrl(session.shop, "home", { tour: 1 });
+  const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) });
   const themeUrl = themeEditorUrl(session.shop);
 
   const entitlements = stats?.entitlements || null;
-  const guideUrls = { creator: dashboardUrl(session.shop, "creator"), analytics: dashboardUrl(session.shop, "analytics") };
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, shopHandle, automationData, entitlements, guideUrls };
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, shopHandle, automationData, entitlements, wizard };
 };
 
 export const action = async ({ request }) => {
@@ -119,6 +142,32 @@ export const action = async ({ request }) => {
   if (formData.get("actionType") === "dismiss_prompt") {
     const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(formData.get("key") || "") } });
     return json({ ok: !!(res.ok && res.data.success), closes: true });
+  }
+  if (formData.get("actionType") === "upload_logo") {
+    const file = formData.get("file");
+    if (!file || typeof file.arrayBuffer !== "function") return json({ ok: false, step: "branding", message: "No image received." });
+    if (!IMAGE_TYPES.includes(file.type)) return json({ ok: false, step: "branding", message: "Only JPG, PNG and WebP images are supported." });
+    if (file.size > MAX_UPLOAD) return json({ ok: false, step: "branding", message: "Image is too large. The maximum is 2 MB." });
+    const res = await backendUpload(session.shop, Buffer.from(await file.arrayBuffer()), file.type, "logo");
+    if (!res.ok || !res.data.success) return json({ ok: false, step: "branding", message: res.data.error || "Upload failed. Please try again." });
+    return json({ ok: true, step: "branding", uploadedUrl: res.data.url });
+  }
+  if (formData.get("actionType") === "save_branding" || formData.get("actionType") === "save_optin") {
+    const current = await backendFetch(session.shop, "/my-store/details");
+    const store = current.ok && current.data.success ? current.data.store : {};
+    const body = {
+      storeName: String(formData.get("storeName") ?? store.store_name ?? ""),
+      logoUrl: String(formData.get("logoUrl") ?? store.logo_url ?? ""),
+      storeEmail: String(formData.get("storeEmail") ?? store.store_email ?? ""),
+      directPromptEnabled: formData.has("directPromptEnabled") ? formData.get("directPromptEnabled") === "true" : !!store.direct_prompt_enabled,
+    };
+    const res = await backendFetch(session.shop, "/my-store/update-settings", { method: "POST", body });
+    const step = formData.get("actionType") === "save_branding" ? "branding" : "optin";
+    if (!res.ok || !res.data.success) return json({ ok: false, step, message: res.data.error || "Could not save. Please try again." });
+    if (body.logoUrl) {
+      try { await prisma.$executeRaw`UPDATE stores SET logo_url = ${body.logoUrl} WHERE store_id = ${shopHandle}`; } catch (e) { /* backend already saved it */ }
+    }
+    return json({ ok: true, step, saved: true });
   }
   if (formData.get("actionType") === "complete_setup") {
     const logoUrl = formData.get("logoUrl");
@@ -137,14 +186,32 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, automationData, entitlements, guideUrls } = useLoaderData();
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, automationData, entitlements, wizard } = useLoaderData();
+  const result = useActionData();
+  const navigation = useNavigation();
+  const revalidator = useRevalidator();
   const [currentStep, setCurrentStep] = useState(0);
-  const [logoUrl, setLogoUrl] = useState(savedLogo || "");
+  const [storeName, setStoreName] = useState(wizard?.storeName || "");
+  const [logoUrl, setLogoUrl] = useState(wizard?.logoUrl || savedLogo || "");
+  const [storeEmail, setStoreEmail] = useState(wizard?.storeEmail || "");
+  const [directPrompt, setDirectPrompt] = useState(!!wizard?.directPromptEnabled);
+  const [done, setDone] = useState({}); // steps whose data was saved
   const submit = useSubmit();
+  const busyAction = navigation.state !== "idle" ? navigation.formData?.get("actionType") : null;
+
+  // Server results move the wizard forward: a saved step advances, an upload fills the logo.
+  useEffect(() => {
+    if (!result) return;
+    if (result.uploadedUrl) setLogoUrl(result.uploadedUrl);
+    if (result.ok && result.saved && result.step === "branding") { setDone((d) => ({ ...d, 2: true })); setCurrentStep(3); }
+    if (result.ok && result.saved && result.step === "optin") { setDone((d) => ({ ...d, 3: true })); setCurrentStep(4); }
+  }, [result]);
 
   const handleNext = () => setCurrentStep((prev) => Math.min(prev + 1, 4));
   const handleBack = () => setCurrentStep((prev) => Math.max(prev - 1, 0));
-
+  const saveBranding = () => submit({ actionType: "save_branding", storeName, logoUrl, storeEmail }, { method: "POST" });
+  const saveOptin = () => submit({ actionType: "save_optin", directPromptEnabled: String(directPrompt) }, { method: "POST" });
+  const uploadLogo = (file) => { const data = new FormData(); data.append("actionType", "upload_logo"); data.append("file", file); submit(data, { method: "POST", encType: "multipart/form-data" }); };
   const completeSetup = () => submit({ actionType: "complete_setup", logoUrl }, { method: "POST" });
   const openThemeEditor = () => window.open(themeUrl, "_blank");
 
@@ -440,10 +507,18 @@ export default function Index() {
             </Layout.Section>
           </Layout>
 
-          {/* ── STEP-BY-STEP GUIDE ── */}
+          {/* ── GUIDED TOUR ── */}
           <Layout>
             <Layout.Section>
-              <GettingStartedGuide themeUrl={themeUrl} dashboardUrls={guideUrls} />
+              <Card>
+                <InlineStack align="space-between" blockAlign="center" gap="300">
+                  <BlockStack gap="100">
+                    <Text variant="headingMd" as="h3">Take the guided tour</Text>
+                    <Text tone="subdued">A next-by-next walkthrough of every feature inside the full dashboard: campaigns, images, audiences, automations, segments, analytics and plans.</Text>
+                  </BlockStack>
+                  <Button variant="primary" onClick={() => window.open(tourUrl, "_blank")}>Start the tour ↗</Button>
+                </InlineStack>
+              </Card>
             </Layout.Section>
           </Layout>
 
@@ -464,10 +539,10 @@ export default function Index() {
   // ── ONBOARDING WIZARD ──
   const steps = [
     { title: "Welcome", icon: StarIcon },
-    { title: "App Embed", icon: StoreIcon },
+    { title: "Theme embed", icon: StoreIcon },
     { title: "Branding", icon: PaintBrushFlatIcon },
-    { title: "Opt-In Popup", icon: NotificationIcon },
-    { title: "Complete", icon: CheckIcon },
+    { title: "Subscribe prompt", icon: NotificationIcon },
+    { title: "Done", icon: CheckIcon },
   ];
 
   const renderStepContent = () => {
@@ -485,68 +560,118 @@ export default function Index() {
             <Button variant="primary" size="large" onClick={handleNext} icon={ArrowRightIcon}>Let's Get Started</Button>
           </BlockStack>
         );
-      case 1:
+      case 1: {
+        const live = storefront?.known && storefront.live;
+        const checking = revalidator.state === "loading";
         return (
           <BlockStack gap="600">
-            <BlockStack gap="200"><Text as="h2" variant="headingLg">Enable App Embed</Text><Text as="p" tone="subdued">To collect subscribers, you need to enable the App Embed in your Shopify Theme.</Text></BlockStack>
-            <Banner tone="info"><p>Clicking the button below will open your Theme Editor and automatically locate the App Embed.</p></Banner>
+            <BlockStack gap="200"><Text as="h2" variant="headingLg">Step 1 · Turn Retner on in your theme</Text><Text as="p" tone="subdued">Shoppers only see the subscribe prompt once the app embed is on. This takes one click in the theme editor.</Text></BlockStack>
+            {live ? (
+              <Banner tone="success" title="Retner is live on your storefront">
+                <p>We have seen the app embed load on your store. You can continue.</p>
+              </Banner>
+            ) : (
+              <Banner tone={storefront?.known ? "warning" : "info"} title={storefront?.known ? "Not seen on your storefront yet" : "Waiting for your storefront"}>
+                <p>Open the theme editor, switch on <b>Retner SmartPush</b> under <b>App embeds</b>, click <b>Save</b>, then open your store once and come back here.</p>
+              </Banner>
+            )}
             <Card>
               <BlockStack gap="400">
                 <InlineStack align="start" gap="400" blockAlign="center">
                   <div style={{ padding: '10px', background: '#F1F1F1', borderRadius: '8px' }}><Icon source={StoreIcon} tone="base" /></div>
-                  <BlockStack gap="100"><Text variant="headingSm">Step 1: Open Theme Editor</Text><Text variant="bodySm" tone="subdued">Enable the toggle and click 'Save'.</Text></BlockStack>
+                  <BlockStack gap="100"><Text variant="headingSm">Theme editor → App embeds → Retner SmartPush → Save</Text><Text variant="bodySm" tone="subdued">The editor opens with the embed already selected.</Text></BlockStack>
                 </InlineStack>
-                <Button onClick={openThemeEditor}>Open Theme Editor ↗</Button>
+                <InlineStack gap="200">
+                  <Button variant="primary" onClick={openThemeEditor}>Open theme editor ↗</Button>
+                  <Button onClick={() => revalidator.revalidate()} loading={checking}>Check again</Button>
+                </InlineStack>
               </BlockStack>
             </Card>
-            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={handleNext} variant="primary">I've Enabled It →</Button></InlineStack>
+            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={() => { setDone((d) => ({ ...d, 1: !!live })); handleNext(); }} variant="primary">{live ? "Continue →" : "Continue anyway →"}</Button></InlineStack>
           </BlockStack>
         );
+      }
       case 2:
         return (
           <BlockStack gap="600">
-            <Text as="h2" variant="headingLg">Customize Your Branding</Text>
+            <BlockStack gap="200"><Text as="h2" variant="headingLg">Step 2 · Your branding</Text><Text as="p" tone="subdued">The name and logo appear on every notification; the email is the sender contact for push services. Saved when you continue.</Text></BlockStack>
+            {result?.step === "branding" && result.ok === false && <Banner tone="critical">{result.message}</Banner>}
             <Card>
               <BlockStack gap="400">
-                <TextField label="Logo URL" value={logoUrl} onChange={setLogoUrl} autoComplete="off" placeholder="https://example.com/logo.png" helpText="Paste the URL of your store logo. This will appear in push notifications." />
-                <TextField label="Notification Button Text" value="Allow" autoComplete="off" />
-                <Text variant="bodyMd" fontWeight="bold">Primary Color</Text>
-                <div style={{ display: 'flex', gap: '10px' }}>{['#000000', '#2C2088', '#E11D48', '#16A34A'].map(color => (<div key={color} style={{ width: 40, height: 40, background: color, borderRadius: '50%', cursor: 'pointer', border: '2px solid #ddd' }} />))}</div>
+                <TextField label="Store name" value={storeName} onChange={setStoreName} autoComplete="off" maxLength={100} placeholder="e.g. 2X Nutrition" helpText="Shown as the notification title's sender." />
+                <ImagePicker label="Store logo (notification icon)" value={logoUrl} onChange={setLogoUrl} library={wizard?.library || []} onUpload={uploadLogo} uploading={busyAction === "upload_logo"} hint="JPG, PNG or WebP · up to 2 MB · square works best" />
+                <TextField label="Contact email" type="email" value={storeEmail} onChange={setStoreEmail} autoComplete="email" placeholder="you@yourstore.com" helpText="Optional. Sent to push services as the sender contact." />
               </BlockStack>
             </Card>
-            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={handleNext} variant="primary">Continue →</Button></InlineStack>
+            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={saveBranding} variant="primary" loading={busyAction === "save_branding"} disabled={!storeName.trim()}>Save &amp; continue →</Button></InlineStack>
           </BlockStack>
         );
       case 3:
         return (
           <BlockStack gap="600">
-            <Text as="h2" variant="headingLg">Opt-In Settings</Text>
+            <BlockStack gap="200"><Text as="h2" variant="headingLg">Step 3 · The subscribe prompt</Text><Text as="p" tone="subdued">This is what visitors see. Retner's own popup explains the value first; the browser's permission prompt follows when they click Allow.</Text></BlockStack>
+            {result?.step === "optin" && result.ok === false && <Banner tone="critical">{result.message}</Banner>}
             <Card>
               <BlockStack gap="400">
-                <Banner title="Preview Mode"><p>This is how the popup will appear to your visitors.</p></Banner>
                 <Box background="bg-surface-secondary" padding="400" borderRadius="200">
-                  <InlineStack align="center"><div style={{ background: 'white', padding: '20px', borderRadius: '8px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', maxWidth: '300px' }}><BlockStack gap="300"><Text variant="headingSm">Get updates on new products?</Text><InlineStack gap="200"><Button size="slim">Later</Button><Button variant="primary" size="slim">Allow</Button></InlineStack></BlockStack></div></InlineStack>
+                  <InlineStack align="center">
+                    <div style={{ background: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', maxWidth: '320px', width: '100%' }}>
+                      <BlockStack gap="300">
+                        <InlineStack gap="300" blockAlign="center">
+                          <img src={logoUrl || "https://cdn-icons-png.flaticon.com/512/733/733585.png"} alt="" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#f3f4f6" }} />
+                          <BlockStack gap="050"><Text variant="headingSm">{storeName || "Your store"}</Text><Text variant="bodySm" tone="subdued">wants to send you updates</Text></BlockStack>
+                        </InlineStack>
+                        <Text variant="bodySm">Get notified about new drops, offers and your orders.</Text>
+                        <InlineStack gap="200"><Button size="slim">Later</Button><Button variant="primary" size="slim">Allow</Button></InlineStack>
+                      </BlockStack>
+                    </div>
+                  </InlineStack>
                 </Box>
+                <Checkbox label="Skip Retner's popup and show the browser's permission prompt straight away" checked={directPrompt} onChange={setDirectPrompt}
+                  helpText="Most stores keep the popup: it gets more subscribers because it explains why." />
               </BlockStack>
             </Card>
-            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={handleNext} variant="primary">Activate & Finish →</Button></InlineStack>
+            <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={saveOptin} variant="primary" loading={busyAction === "save_optin"}>Save &amp; continue →</Button></InlineStack>
           </BlockStack>
         );
-      case 4:
+      case 4: {
+        const live = storefront?.known && storefront.live;
+        const rows = [
+          ["App embed on your storefront", live, live ? "Live" : "Not seen yet · turn it on in the theme editor"],
+          ["Store name", !!storeName.trim(), storeName || "Not set"],
+          ["Logo", !!logoUrl, logoUrl ? "Set" : "Default icon will be used"],
+          ["Contact email", !!storeEmail, storeEmail || "Optional"],
+          ["Subscribe prompt", true, directPrompt ? "Browser prompt only" : "Retner popup, then browser prompt"],
+        ];
         return (
-          <BlockStack gap="800" align="center">
+          <BlockStack gap="600" align="center">
             <div style={{ width: '80px', height: '80px', background: '#DCFCE7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div style={{ color: '#166534', transform: 'scale(2)' }}><Icon source={CheckIcon} /></div>
             </div>
             <BlockStack gap="200" align="center">
-              <Text as="h1" variant="headingXl">You're All Set! 🚀</Text>
-              <Text variant="bodyLg" tone="subdued">Retner SmartPush is now active on your store. Start sending campaigns from the dashboard.</Text>
+              <Text as="h1" variant="headingXl">Setup complete</Text>
+              <Text variant="bodyLg" tone="subdued" alignment="center">Here is what you set up. Anything can be changed later in Settings.</Text>
             </BlockStack>
-            <Button variant="primary" size="large" onClick={() => { completeSetup(); openDashboard(); }}>
-              Go to Dashboard ↗
-            </Button>
+            <Box width="100%" maxWidth="560px">
+              <Card>
+                <BlockStack gap="300">
+                  {rows.map(([label, ok, value]) => (
+                    <InlineStack key={label} align="space-between" blockAlign="center" gap="300">
+                      <InlineStack gap="200" blockAlign="center"><Badge tone={ok ? "success" : "attention"}>{ok ? "✓" : "!"}</Badge><Text fontWeight="medium">{label}</Text></InlineStack>
+                      <Text tone="subdued" variant="bodySm" truncate>{value}</Text>
+                    </InlineStack>
+                  ))}
+                </BlockStack>
+              </Card>
+            </Box>
+            <InlineStack gap="300">
+              <Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button>
+              <Button variant="primary" size="large" loading={busyAction === "complete_setup"} onClick={() => { completeSetup(); }}>Finish &amp; go to dashboard</Button>
+            </InlineStack>
+            <Text variant="bodySm" tone="subdued">Next: a guided tour walks you through campaigns, automations and segments.</Text>
           </BlockStack>
         );
+      }
       default: return null;
     }
   };
@@ -565,7 +690,7 @@ export default function Index() {
               <InlineStack gap="400" wrap={false} align="center">
                 {steps.map((s, index) => {
                   const isActive = index === currentStep;
-                  const isCompleted = index < currentStep;
+                  const isCompleted = index < currentStep || !!done[index];
                   return (
                     <div key={index} style={{ display: 'flex', alignItems: 'center', opacity: isActive || isCompleted ? 1 : 0.5 }}>
                       <div style={{
