@@ -6,6 +6,7 @@ import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
+import { PhoneNotification, ThemeToggleMock, BrowserFrame, RetnerPopupPreview, BrowserPromptPreview, ValueProps, SetupTime, DoneArt } from "../components/WizardArt";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, inspectStorefront, recordStorefrontHeartbeat, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
@@ -628,15 +629,20 @@ export default function Index() {
     switch (currentStep) {
       case 0:
         return (
-          <BlockStack gap="800" align="center">
-            <div style={{ width: '80px', height: '80px', background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 20px rgba(0,0,0,0.1)' }}>
-              <div style={{ color: 'white', transform: 'scale(2)' }}><Icon source={StarIcon} /></div>
-            </div>
-            <BlockStack gap="200" align="center">
-              <Text as="h1" variant="headingXl">Welcome to Retner SmartPush! 🎉</Text>
-              <Box maxWidth="600px"><Text variant="bodyLg" tone="subdued" alignment="center">You're just a few steps away from sending powerful web push notifications to your customers.</Text></Box>
-            </BlockStack>
-            <Button variant="primary" size="large" onClick={handleNext} icon={ArrowRightIcon}>Let's Get Started</Button>
+          <BlockStack gap="600">
+            <InlineGrid columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="600" alignItems="center">
+              <BlockStack gap="400">
+                <Badge tone="info">Web push for {storeName || "your store"}</Badge>
+                <Text as="h1" variant="heading2xl">Reach shoppers on their phone and desktop, without an email or phone number</Text>
+                <Text variant="bodyLg" tone="subdued">Visitors subscribe in one tap. You send offers, back-in-stock alerts and cart reminders that pop up on their screen, even when your store is closed in their browser.</Text>
+                <SetupTime />
+                <InlineStack gap="300">
+                  <Button variant="primary" size="large" onClick={handleNext} icon={ArrowRightIcon}>Let's get started</Button>
+                </InlineStack>
+              </BlockStack>
+              <PhoneNotification storeName={storeName || "Your store"} logo={logoUrl} />
+            </InlineGrid>
+            <ValueProps />
           </BlockStack>
         );
       case 1: {
@@ -660,16 +666,20 @@ export default function Index() {
               </Banner>
             )}
             <Card>
-              <BlockStack gap="400">
-                <InlineStack align="start" gap="400" blockAlign="center">
-                  <div style={{ padding: '10px', background: '#F1F1F1', borderRadius: '8px' }}><Icon source={StoreIcon} tone="base" /></div>
-                  <BlockStack gap="100"><Text variant="headingSm">Theme editor → App embeds → Retner SmartPush → Save</Text><Text variant="bodySm" tone="subdued">The editor opens with the embed already selected.</Text></BlockStack>
-                </InlineStack>
-                <InlineStack gap="200">
-                  <Button variant="primary" onClick={openThemeEditor}>Open theme editor ↗</Button>
-                  <Button onClick={() => revalidator.revalidate()} loading={checking}>{checking ? "Checking…" : "Check again"}</Button>
-                </InlineStack>
-              </BlockStack>
+              <InlineGrid columns={{ xs: 1, md: 2 }} gap="500" alignItems="center">
+                <BlockStack gap="400">
+                  <InlineStack align="start" gap="400" blockAlign="center">
+                    <div style={{ padding: '10px', background: '#eef2ff', borderRadius: '10px', color: '#4f46e5' }}><Icon source={StoreIcon} tone="inherit" /></div>
+                    <BlockStack gap="100"><Text variant="headingSm">Theme editor → App embeds → Retner SmartPush → Save</Text><Text variant="bodySm" tone="subdued">The editor opens with the embed already selected. Nothing else changes in your theme.</Text></BlockStack>
+                  </InlineStack>
+                  <InlineStack gap="200">
+                    <Button variant="primary" onClick={openThemeEditor}>Open theme editor ↗</Button>
+                    <Button onClick={() => revalidator.revalidate()} loading={checking}>{checking ? "Checking…" : "Check again"}</Button>
+                  </InlineStack>
+                  <Text tone="subdued" variant="bodySm">After you save, come back and press Check again. We read your storefront and confirm it in a few seconds.</Text>
+                </BlockStack>
+                <ThemeToggleMock />
+              </InlineGrid>
             </Card>
             <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={() => { setDone((d) => ({ ...d, 1: !!live })); handleNext(); }} variant="primary">{live ? "Continue →" : "Continue anyway →"}</Button></InlineStack>
           </BlockStack>
@@ -680,14 +690,23 @@ export default function Index() {
           <BlockStack gap="600">
             <BlockStack gap="200"><Text as="h2" variant="headingLg">Step 2 · Your branding</Text><Text as="p" tone="subdued">The name and logo appear on every notification; the email is the sender contact for push services. Saved when you continue.</Text></BlockStack>
             {result?.step === "branding" && result.ok === false && <Banner tone="critical">{result.message}</Banner>}
-            <Card>
-              <BlockStack gap="400">
-                <TextField label="Store name" value={storeName} onChange={setStoreName} autoComplete="off" maxLength={100} placeholder="e.g. 2X Nutrition" helpText="Shown as the notification title's sender." />
-                <ImagePicker label="Store logo (notification icon)" value={logoUrl} onChange={setLogoUrl} library={wizard?.library || []} onUpload={uploadLogo} uploading={busyAction === "upload_logo"} hint="JPG, PNG or WebP · up to 2 MB · square works best" />
-                {logoUrl && wizard?.logoUrl === logoUrl && <Text tone="subdued" variant="bodySm">Logo taken from your store. Replace it above if you want a different one.</Text>}
-                <TextField label="Contact email" type="email" value={storeEmail} onChange={setStoreEmail} autoComplete="email" placeholder="you@yourstore.com" helpText="Taken from your Shopify store; change it if notifications should use another address." />
-              </BlockStack>
-            </Card>
+            <InlineGrid columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="500" alignItems="start">
+              <Card>
+                <BlockStack gap="400">
+                  <TextField label="Store name" value={storeName} onChange={setStoreName} autoComplete="off" maxLength={100} placeholder="e.g. 2X Nutrition" helpText="Shown as the notification title's sender." />
+                  <ImagePicker label="Store logo (notification icon)" value={logoUrl} onChange={setLogoUrl} library={wizard?.library || []} onUpload={uploadLogo} uploading={busyAction === "upload_logo"} hint="JPG, PNG or WebP · up to 2 MB · square works best" />
+                  {logoUrl && wizard?.logoUrl === logoUrl && <Text tone="subdued" variant="bodySm">Logo taken from your store. Replace it above if you want a different one.</Text>}
+                  <TextField label="Contact email" type="email" value={storeEmail} onChange={setStoreEmail} autoComplete="email" placeholder="you@yourstore.com" helpText="Taken from your Shopify store; change it if notifications should use another address." />
+                </BlockStack>
+              </Card>
+              <Card>
+                <BlockStack gap="300">
+                  <Text variant="headingSm" as="h3">Live preview</Text>
+                  <PhoneNotification storeName={storeName || "Your store"} logo={logoUrl} />
+                  <Text tone="subdued" variant="bodySm" alignment="center">This is how a notification from you looks on a phone.</Text>
+                </BlockStack>
+              </Card>
+            </InlineGrid>
             <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={saveBranding} variant="primary" loading={busyAction === "save_branding"} disabled={!storeName.trim()}>Save &amp; continue →</Button></InlineStack>
           </BlockStack>
         );
@@ -698,22 +717,18 @@ export default function Index() {
             {result?.step === "optin" && result.ok === false && <Banner tone="critical">{result.message}</Banner>}
             <Card>
               <BlockStack gap="400">
-                <Box background="bg-surface-secondary" padding="400" borderRadius="200">
-                  <InlineStack align="center">
-                    <div style={{ background: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', maxWidth: '320px', width: '100%' }}>
-                      <BlockStack gap="300">
-                        <InlineStack gap="300" blockAlign="center">
-                          <img src={logoUrl || LOGO_PLACEHOLDER} alt="" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#f3f4f6" }} />
-                          <BlockStack gap="050"><Text variant="headingSm">{storeName || "Your store"}</Text><Text variant="bodySm" tone="subdued">wants to send you updates</Text></BlockStack>
-                        </InlineStack>
-                        <Text variant="bodySm">Get notified about new drops, offers and your orders.</Text>
-                        <InlineStack gap="200"><Button size="slim">Later</Button><Button variant="primary" size="slim">Allow</Button></InlineStack>
-                      </BlockStack>
-                    </div>
-                  </InlineStack>
-                </Box>
-                <Checkbox label="Skip Retner's popup and show the browser's permission prompt straight away" checked={directPrompt} onChange={setDirectPrompt}
-                  helpText="Most stores keep the popup: it gets more subscribers because it explains why." />
+                <BrowserFrame url={shopDomain.replace(".myshopify.com", ".com")} height={240}>
+                  {directPrompt ? <BrowserPromptPreview domain={shopDomain} /> : <RetnerPopupPreview storeName={storeName || "Your store"} logo={logoUrl} />}
+                </BrowserFrame>
+                <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                  <Box background={!directPrompt ? "bg-surface-info" : "bg-surface-secondary"} padding="300" borderRadius="300">
+                    <BlockStack gap="100"><InlineStack gap="200" blockAlign="center"><Badge tone="success">Recommended</Badge><Text fontWeight="semibold">Retner popup first</Text></InlineStack><Text tone="subdued" variant="bodySm">Explains the value with your name and logo, then the browser asks for permission. Typically 2–3× more subscribers.</Text></BlockStack>
+                  </Box>
+                  <Box background={directPrompt ? "bg-surface-info" : "bg-surface-secondary"} padding="300" borderRadius="300">
+                    <BlockStack gap="100"><Text fontWeight="semibold">Browser prompt only</Text><Text tone="subdued" variant="bodySm">Skips the popup and asks straight away. Faster, but visitors see it with no context.</Text></BlockStack>
+                  </Box>
+                </InlineGrid>
+                <Checkbox label="Skip Retner's popup and show the browser's permission prompt straight away" checked={directPrompt} onChange={setDirectPrompt} />
               </BlockStack>
             </Card>
             <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={saveOptin} variant="primary" loading={busyAction === "save_optin"}>Save &amp; continue →</Button></InlineStack>
@@ -730,9 +745,7 @@ export default function Index() {
         ];
         return (
           <BlockStack gap="600" align="center">
-            <div style={{ width: '80px', height: '80px', background: '#DCFCE7', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ color: '#166534', transform: 'scale(2)' }}><Icon source={CheckIcon} /></div>
-            </div>
+            <DoneArt />
             <BlockStack gap="200" align="center">
               <Text as="h1" variant="headingXl">Setup complete</Text>
               <Text variant="bodyLg" tone="subdued" alignment="center">Here is what you set up. Anything can be changed later in Settings.</Text>
