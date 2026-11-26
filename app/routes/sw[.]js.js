@@ -1,7 +1,7 @@
 // Service worker for shoppers, served at https://<shop>/apps/push/sw.js
 // Keep in sync with backend/sw-source.js (same code, generated from it).
 const SERVICE_WORKER_SOURCE = String.raw`/* Retner SmartPush service worker v3 */
-var DEFAULT_ICON = 'https://cdn-icons-png.flaticon.com/512/733/733585.png';
+var DEFAULT_ICON = 'https://push-retner.vercel.app/logo.png';
 
 self.addEventListener('install', function (event) { event.waitUntil(self.skipWaiting()); });
 self.addEventListener('activate', function (event) { event.waitUntil(self.clients.claim()); });

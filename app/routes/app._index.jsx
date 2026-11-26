@@ -4,10 +4,10 @@ import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
-import PlanPrompts, { trialText } from "../components/PlanPrompts";
+import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
-import { storefrontStatus, storefrontPasswordProtected, themeEditorUrl } from "../storefront-status.server";
+import { storefrontStatus, inspectStorefront, recordStorefrontHeartbeat, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
 import {
   Page,
@@ -52,8 +52,14 @@ export const loader = async ({ request }) => {
   // (Shopify returns them to this page). Cheap when nothing changed.
   await syncOrderDetectionIfNeeded({ admin, scopes, storeId: shopHandle });
 
-  const response = await admin.graphql(`{ shop { name } }`);
+  const response = await admin.graphql(`{ shop { name email contactEmail } }`);
   const { data: { shop } } = await response.json();
+  let brandLogo = "";
+  try {
+    const b = await admin.graphql(`{ shop { brand { squareLogo { image { url } } logo { image { url } } } } }`);
+    const { data } = await b.json();
+    brandLogo = data?.shop?.brand?.squareLogo?.image?.url || data?.shop?.brand?.logo?.image?.url || "";
+  } catch (e) { /* brand settings not readable: fall back to the storefront page */ }
 
   let isOnboarded = false;
   let savedLogo = "";
@@ -114,17 +120,27 @@ export const loader = async ({ request }) => {
       wizard = {
         storeName: d.store_name && d.store_name !== shopHandle ? d.store_name : (shop.name || ""),
         logoUrl: d.logo_url || savedLogo || "",
-        storeEmail: d.store_email || "",
+        storeEmail: d.store_email || shop.contactEmail || shop.email || "",
         directPromptEnabled: !!d.direct_prompt_enabled,
         library: mediaRes.ok && mediaRes.data.success ? mediaRes.data.images : [],
       };
-    } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: "", directPromptEnabled: false, library: [] }; }
+    } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: shop.contactEmail || shop.email || "", directPromptEnabled: false, library: [] }; }
   }
   const ssoUrl = dashboardUrl(session.shop);
   const tourUrl = dashboardUrl(session.shop, "home", { tour: 1 });
   const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) });
-  // Only worth checking when nothing has been seen: a password page explains the silence.
-  if (!storefront.live) storefront.passwordProtected = await storefrontPasswordProtected(session.shop);
+  // Read the storefront page itself: the embed's markup proves it is on, no
+  // visitor needed (and it explains a password page). Also prefills the logo.
+  const page = await inspectStorefront(session.shop);
+  storefront.passwordProtected = page.passwordProtected;
+  storefront.embedInTheme = page.embed;
+  if (page.embed === true) {
+    storefront.known = true; storefront.live = true;
+    recordStorefrontHeartbeat(shopHandle, prismaDb(prisma)).catch(() => {});
+  } else if (page.embed === false) {
+    storefront.known = true; storefront.live = false;
+  }
+  if (wizard && !wizard.logoUrl) wizard.logoUrl = brandLogo || page.logo || "";
   const themeUrl = themeEditorUrl(session.shop);
 
   const entitlements = stats?.entitlements || null;
@@ -136,11 +152,6 @@ export const action = async ({ request }) => {
   const shopHandle = session.shop.split('.')[0];
   const formData = await request.formData();
 
-  if (formData.get("actionType") === "extend_trial") {
-    const res = await backendFetch(session.shop, "/my-store/trial/extend", { method: "POST", body: {} });
-    if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not extend the trial." });
-    return json({ ok: true, closes: true, entitlements: res.data.entitlements });
-  }
   if (formData.get("actionType") === "dismiss_prompt") {
     const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(formData.get("key") || "") } });
     return json({ ok: !!(res.ok && res.data.success), closes: true });
@@ -576,8 +587,8 @@ export default function Index() {
           <BlockStack gap="600">
             <BlockStack gap="200"><Text as="h2" variant="headingLg">Step 1 · Turn Retner on in your theme</Text><Text as="p" tone="subdued">Shoppers only see the subscribe prompt once the app embed is on. This takes one click in the theme editor.</Text></BlockStack>
             {live ? (
-              <Banner tone="success" title="Retner is live on your storefront">
-                <p>We have seen the app embed load on your store. You can continue.</p>
+              <Banner tone="success" title="You have added it. Retner is on your storefront.">
+                <p>{storefront?.embedInTheme ? "The app embed is switched on in your live theme." : "We have seen the app embed load on your store."} Click Continue.</p>
               </Banner>
             ) : storefront?.passwordProtected ? (
               <Banner tone="warning" title="Your online store is password-protected, so we cannot see the embed yet"
@@ -585,8 +596,8 @@ export default function Index() {
                 <p>Even with the embed switched on, visitors land on the password page where app embeds do not run. After you switch it on and save, open your store once and enter the storefront password (Online Store → Preferences), then click <b>Check again</b>. Removing the password also works.</p>
               </Banner>
             ) : (
-              <Banner tone={storefront?.known ? "warning" : "info"} title={storefront?.known ? "Not seen on your storefront yet" : "Waiting for your storefront"}>
-                <p>Open the theme editor, switch on <b>Retner SmartPush</b> under <b>App embeds</b>, click <b>Save</b>, then open your store once and come back here.</p>
+              <Banner tone={storefront?.known ? "warning" : "info"} title={storefront?.known ? "Not added yet" : "Waiting for your storefront"}>
+                <p>Open the theme editor, switch on <b>Retner SmartPush</b> under <b>App embeds</b>, click <b>Save</b>, then press <b>Check again</b> here.</p>
               </Banner>
             )}
             <Card>
@@ -597,7 +608,7 @@ export default function Index() {
                 </InlineStack>
                 <InlineStack gap="200">
                   <Button variant="primary" onClick={openThemeEditor}>Open theme editor ↗</Button>
-                  <Button onClick={() => revalidator.revalidate()} loading={checking}>Check again</Button>
+                  <Button onClick={() => revalidator.revalidate()} loading={checking}>{checking ? "Checking…" : "Check again"}</Button>
                 </InlineStack>
               </BlockStack>
             </Card>
@@ -614,7 +625,8 @@ export default function Index() {
               <BlockStack gap="400">
                 <TextField label="Store name" value={storeName} onChange={setStoreName} autoComplete="off" maxLength={100} placeholder="e.g. 2X Nutrition" helpText="Shown as the notification title's sender." />
                 <ImagePicker label="Store logo (notification icon)" value={logoUrl} onChange={setLogoUrl} library={wizard?.library || []} onUpload={uploadLogo} uploading={busyAction === "upload_logo"} hint="JPG, PNG or WebP · up to 2 MB · square works best" />
-                <TextField label="Contact email" type="email" value={storeEmail} onChange={setStoreEmail} autoComplete="email" placeholder="you@yourstore.com" helpText="Optional. Sent to push services as the sender contact." />
+                {logoUrl && wizard?.logoUrl === logoUrl && <Text tone="subdued" variant="bodySm">Logo taken from your store. Replace it above if you want a different one.</Text>}
+                <TextField label="Contact email" type="email" value={storeEmail} onChange={setStoreEmail} autoComplete="email" placeholder="you@yourstore.com" helpText="Taken from your Shopify store; change it if notifications should use another address." />
               </BlockStack>
             </Card>
             <InlineStack align="space-between"><Button onClick={handleBack} icon={ChevronLeftIcon}>Back</Button><Button onClick={saveBranding} variant="primary" loading={busyAction === "save_branding"} disabled={!storeName.trim()}>Save &amp; continue →</Button></InlineStack>
@@ -632,7 +644,7 @@ export default function Index() {
                     <div style={{ background: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', maxWidth: '320px', width: '100%' }}>
                       <BlockStack gap="300">
                         <InlineStack gap="300" blockAlign="center">
-                          <img src={logoUrl || "https://cdn-icons-png.flaticon.com/512/733/733585.png"} alt="" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#f3f4f6" }} />
+                          <img src={logoUrl || LOGO_PLACEHOLDER} alt="" style={{ width: 40, height: 40, borderRadius: 10, objectFit: "cover", background: "#f3f4f6" }} />
                           <BlockStack gap="050"><Text variant="headingSm">{storeName || "Your store"}</Text><Text variant="bodySm" tone="subdued">wants to send you updates</Text></BlockStack>
                         </InlineStack>
                         <Text variant="bodySm">Get notified about new drops, offers and your orders.</Text>

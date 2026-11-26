@@ -6,7 +6,7 @@ import { BlockStack, InlineStack, Text, Button, ButtonGroup, DropZone, TextField
 
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const MAX_UPLOAD = 2 * 1024 * 1024;
-const PLACEHOLDER = "https://cdn-icons-png.flaticon.com/512/733/733585.png";
+const PLACEHOLDER = "https://push-retner.vercel.app/logo.png";
 
 export default function ImagePicker({ label = "Image", value, onChange, library = [], onUpload, uploading = false, hint = "JPG, PNG or WebP · up to 2 MB" }) {
   const [mode, setMode] = useState("upload");

@@ -1,12 +1,13 @@
 // Popups driven by /my-store/entitlements (see backend/plans.js):
-//  - trial_ended:   "leave a review, get 7 more days" (once per store)
+//  - trial_ended:   the 7-day trial is over and no plan was picked yet
 //  - limit_reached: free impressions used up this month → upgrade
-// Posts to the current route's action with actionType extend_trial / dismiss_prompt.
+// Dismissals post to the current route's action (actionType dismiss_prompt).
 import { useEffect, useState } from "react";
 import { useFetcher } from "@remix-run/react";
 import { Modal, Text, BlockStack, Badge, InlineStack } from "@shopify/polaris";
 
 export const REVIEW_URL_FALLBACK = "https://apps.shopify.com/retner-smartpush-live/reviews";
+export const LOGO_PLACEHOLDER = "https://push-retner.vercel.app/logo.png";
 
 export function num(n) {
   return Number(n || 0).toLocaleString("en-US");
@@ -23,39 +24,32 @@ export default function PlanPrompts({ entitlements, action = "/app" }) {
     else setOpen(null);
   }, [prompts.trial_ended, prompts.limit_reached]);
 
-  useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.ok && fetcher.data.closes) setOpen(null);
-  }, [fetcher.state, fetcher.data]);
-
   if (!entitlements) return null;
-  const busy = fetcher.state !== "idle";
   const dismiss = (key) => {
     setOpen(null);
     fetcher.submit({ actionType: "dismiss_prompt", key }, { method: "POST", action });
   };
-  const extend = () => {
-    window.open(entitlements.review_url || REVIEW_URL_FALLBACK, "_blank", "noopener");
-    fetcher.submit({ actionType: "extend_trial" }, { method: "POST", action });
-  };
+  const review = () => window.open(entitlements.review_url || REVIEW_URL_FALLBACK, "_blank", "noopener");
   const u = entitlements.usage || {};
-  const days = entitlements.trial?.extension_days || 7;
 
   return (
     <>
       <Modal
         open={open === "trial"}
         onClose={() => dismiss("trial_ended")}
-        title="Want to extend the trial by 7 more days?"
-        primaryAction={{ content: `Leave a review & get ${days} more days`, onAction: extend, loading: busy }}
-        secondaryActions={[{ content: "Maybe later", onAction: () => dismiss("trial_ended") }]}
+        title="Your 7-day free trial has ended"
+        primaryAction={{ content: "Choose a plan", url: "/app/plan", onAction: () => dismiss("trial_ended") }}
+        secondaryActions={[
+          { content: "Leave a review", onAction: review },
+          { content: "Maybe later", onAction: () => dismiss("trial_ended") },
+        ]}
       >
         <Modal.Section>
           <BlockStack gap="300">
             <Text as="p">
-              Your 7-day free trial has ended. Leave a review on our app and get <b>{days} more days of free trial</b> (extended version): unlimited impressions and segments, no card needed.
+              Pick the plan you want to continue with: <b>Free</b> (10,000 impressions a month), <b>Growth</b> ($30) or <b>Unlimited</b> ($50). Your subscribers, campaigns and automations are all kept.
             </Text>
-            <InlineStack gap="200"><Badge tone="info">One review = +{days} days</Badge></InlineStack>
-            {fetcher.data?.ok === false && <Text tone="critical">{fetcher.data.message}</Text>}
+            <Text as="p" tone="subdued">Enjoying Retner? A review on the App Store helps us a lot.</Text>
           </BlockStack>
         </Modal.Section>
       </Modal>

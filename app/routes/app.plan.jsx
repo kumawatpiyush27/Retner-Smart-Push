@@ -1,5 +1,5 @@
 import { json } from "@remix-run/node";
-import { useActionData, useLoaderData, useNavigation, useSubmit, useFetcher } from "@remix-run/react";
+import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
   Layout,
@@ -43,23 +43,21 @@ export const loader = async ({ request }) => {
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
   const form = await request.formData();
-  const type = String(form.get("actionType") || "request_plan");
-  if (type === "extend_trial") {
-    const res = await backendFetch(session.shop, "/my-store/trial/extend", { method: "POST", body: {} });
-    if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not extend the trial." });
-    return json({ ok: true, closes: true, message: `Thank you! Your trial now runs until ${dateShort(res.data.entitlements?.trial?.ends_at)}.`, entitlements: res.data.entitlements });
-  }
+  const type = String(form.get("actionType") || "select_plan");
   if (type === "dismiss_prompt") {
     const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(form.get("key") || "") } });
     return json({ ok: !!(res.ok && res.data.success), closes: true });
   }
+  // The merchant's choice applies right away; paid plans leave a request for billing follow-up.
   const plan = String(form.get("plan") || "");
-  const res = await backendFetch(session.shop, "/my-store/upgrade-request", { method: "POST", body: { plan } });
-  if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not send your request. Please try again." });
+  const res = await backendFetch(session.shop, "/my-store/select-plan", { method: "POST", body: { plan } });
+  if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not change your plan. Please try again." });
   return json({
     ok: true,
-    message: `Request sent. We will email you when the ${res.data.request?.plan_name || "new"} plan is active on your store.`,
-    request: res.data.request,
+    message: `${res.data.plan?.name || "Plan"} plan selected. It is active now${res.data.plan?.price ? "; we will email you about billing, nothing is charged automatically" : ""}.`,
+    plan: res.data.plan,
+    entitlements: res.data.entitlements,
+    request: res.data.pending_request,
   });
 };
 
@@ -68,29 +66,25 @@ export default function PlanPage() {
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
-  const extender = useFetcher();
   const busyPlan = navigation.state === "submitting" ? navigation.formData?.get("plan") : null;
 
-  const usage = data?.usage;
-  const plan = data?.plan;
-  const trial = extender.data?.entitlements?.trial || data?.trial;
+  const usage = result?.entitlements?.usage || data?.usage;
+  const plan = result?.plan || data?.plan;
+  const trial = result?.entitlements?.trial || data?.trial;
   const onTrial = !!trial?.active;
   const plans = data?.plans || [];
-  const pending = result?.request || data?.pending_request || null;
+  const pending = result ? result.request || null : data?.pending_request || null;
   const unlimitedNow = onTrial || usage?.limit === null;
   const pct = unlimitedNow ? 0 : Math.min(100, Number(usage?.percent) || 0);
   const tone = pct >= 100 ? "critical" : pct >= 80 ? "highlight" : "primary";
   const curIdx = plans.findIndex((p) => p.key === plan?.key);
 
-  const requestPlan = (p) => {
+  const selectPlan = (p) => {
     const allowance = p.limit === null ? "unlimited impressions" : `${num(p.limit)} impressions a month`;
-    const ok = window.confirm(`Request the ${p.name} plan (${allowance}${p.price ? `, ${usd(p.price)}/month` : ""})? We confirm by email before anything is charged.`);
-    if (ok) submit({ plan: p.key }, { method: "POST" });
+    const ok = window.confirm(`Select the ${p.name} plan (${allowance}${p.price ? `, ${usd(p.price)}/month` : ", free"})?${p.price ? " It applies right away; we will email you about billing, nothing is charged automatically." : ""}`);
+    if (ok) submit({ actionType: "select_plan", plan: p.key }, { method: "POST" });
   };
-  const extendTrial = () => {
-    window.open(data?.review_url || REVIEW_URL_FALLBACK, "_blank", "noopener");
-    extender.submit({ actionType: "extend_trial" }, { method: "POST" });
-  };
+  const leaveReview = () => window.open(data?.review_url || REVIEW_URL_FALLBACK, "_blank", "noopener");
 
   const entitlements = data ? { prompts: data.prompts, usage: data.usage, trial, review_url: data.review_url } : null;
 
@@ -106,27 +100,26 @@ export default function PlanPage() {
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
-            {extender.data?.message && <Banner tone={extender.data.ok ? "success" : "warning"}>{extender.data.message}</Banner>}
             {trial && (
               <Banner
-                tone={onTrial ? "info" : trial.can_extend ? "warning" : "info"}
-                title={onTrial ? `Free trial · ${trial.days_left} day${trial.days_left === 1 ? "" : "s"} left` : "Your free trial has ended"}
-                action={trial.can_extend ? { content: `Leave a review, get +${trial.extension_days} days`, onAction: extendTrial, loading: extender.state !== "idle" } : undefined}
+                tone={onTrial ? "info" : plan?.selected ? "success" : "warning"}
+                title={onTrial ? `Free trial · ${trial.days_left} day${trial.days_left === 1 ? "" : "s"} left` : plan?.selected ? `Your free trial has ended · ${plan.name} plan` : "Your free trial has ended · choose a plan"}
+                action={{ content: "Leave a review", onAction: leaveReview }}
               >
                 <p>
                   {onTrial
-                    ? `${trialText(trial)} Then your store moves to the ${plan?.name || "Free"} plan.`
-                    : `${trialText(trial)} ${trial.extended ? "It was already extended once; upgrade to keep segments and higher limits." : `Leave a review on our app and get ${trial.extension_days} more days free (extended version).`}`}
+                    ? `${trialText(trial)} Pick the plan you want afterwards below; it applies when the trial ends.`
+                    : `${trialText(trial)} ${plan?.selected ? `You are on the ${plan.name} plan.` : "Pick a plan below to keep going; your data is kept either way."}`}
                 </p>
               </Banner>
             )}
             {pending && (
               <Banner
                 tone="info"
-                title={`${pending.plan_name} plan requested on ${dateShort(pending.created_at)}`}
+                title={`${pending.plan_name} plan selected on ${dateShort(pending.created_at)}`}
                 action={pending.mailto ? { content: "Email us", url: pending.mailto, external: true } : undefined}
               >
-                <p>We will switch your store over and confirm by email. Nothing is charged until you confirm with us.</p>
+                <p>It is active now. We will email you about billing; nothing is charged automatically.</p>
               </Banner>
             )}
           </BlockStack>
@@ -171,18 +164,18 @@ export default function PlanPage() {
           <Layout.Section>
             <BlockStack gap="300">
               <Text variant="headingMd" as="h2">Choose a plan</Text>
-              <Text tone="subdued">Request a plan and we switch you over, usually the same day. No charge until you confirm with us.</Text>
+              <Text tone="subdued">Your choice applies right away. Paid plans are billed after we confirm with you by email; nothing is charged automatically.</Text>
               <InlineGrid columns={{ xs: 1, md: 3 }} gap="400">
                 {plans.map((p, i) => {
                   const isCurrent = p.key === plan?.key && !plan?.custom_limit;
-                  const isPending = pending && pending.plan === p.key;
-                  const upgrade = i > curIdx;
+                  const isSelected = isCurrent && plan?.selected;
+                  const upgrade = i > curIdx || !plan?.selected;
                   return (
                     <Card key={p.key}>
                       <BlockStack gap="300">
                         <InlineStack align="space-between" blockAlign="center">
                           <Text variant="headingMd" as="h3">{p.name}</Text>
-                          {isCurrent ? <Badge tone="success">Current</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : p.key === "unlimited" && onTrial ? <Badge tone="attention">Your trial plan</Badge> : null}
+                          {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : p.key === "unlimited" && onTrial ? <Badge tone="attention">Your trial plan</Badge> : null}
                         </InlineStack>
                         <Text variant="headingXl" as="p">{p.price ? usd(p.price) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / month</Text> : null}</Text>
                         <Box background="bg-surface-secondary" padding="200" borderRadius="200">
@@ -192,13 +185,11 @@ export default function PlanPage() {
                         <List>
                           {p.features.map((f) => <List.Item key={f}>{f}</List.Item>)}
                         </List>
-                        {isCurrent ? (
-                          <Button disabled fullWidth>Your current plan</Button>
-                        ) : isPending ? (
-                          <Button disabled fullWidth>Requested</Button>
+                        {isSelected ? (
+                          <Button disabled fullWidth>Selected</Button>
                         ) : (
-                          <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => requestPlan(p)}>
-                            {upgrade ? "Request upgrade" : "Switch to this plan"}
+                          <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => selectPlan(p)}>
+                            Select {p.name}
                           </Button>
                         )}
                       </BlockStack>
