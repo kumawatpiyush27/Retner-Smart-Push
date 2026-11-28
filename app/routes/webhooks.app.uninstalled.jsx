@@ -1,5 +1,6 @@
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { backendFetch } from "../backend.server";
 
 export const action = async ({ request }) => {
   const { shop, topic } = await authenticate.webhook(request);
@@ -12,6 +13,9 @@ export const action = async ({ request }) => {
   // comes back undefined even though rows still exist. deleteMany is
   // idempotent, so repeated deliveries of this webhook are harmless.
   await db.session.deleteMany({ where: { shop } });
+  // Shopify ends the subscription on uninstall; the backend drops the plan to Free.
+  try { await backendFetch(shop, "/my-store/billing-sync", { method: "POST", body: { status: "NONE", reason: "uninstalled" } }); }
+  catch (e) { console.error("billing-sync failed:", e.message); }
 
   return new Response();
 };

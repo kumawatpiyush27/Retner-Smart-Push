@@ -1,4 +1,5 @@
-import { json } from "@remix-run/node";
+import { json, redirect } from "@remix-run/node";
+import { useState } from "react";
 import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
@@ -11,13 +12,15 @@ import {
   Box,
   Badge,
   Button,
+  ButtonGroup,
   Banner,
   ProgressBar,
   List,
   Divider,
 } from "@shopify/polaris";
-import { authenticate } from "../shopify.server";
+import { authenticate, billingIsTest } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
+import { activeSubscription, billingName, cancelAll, syncBackend } from "../billing.server";
 import PlanPrompts, { REVIEW_URL_FALLBACK, trialText } from "../components/PlanPrompts";
 
 function usd(value) {
@@ -30,59 +33,103 @@ function dateShort(iso) {
   return iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 }
 
+// Sends the merchant to Shopify's approval screen; Shopify brings them back to ?billing=return.
+async function requestPlan(billing, shop, planKey, interval, trial) {
+  const name = billingName(planKey, interval);
+  if (!name) throw new Error("Unknown plan");
+  // Still on the free trial: the paid plan starts charging when the trial would have ended.
+  const trialDays = trial?.active && trial.days_left > 0 ? Math.min(30, Number(trial.days_left)) : 0;
+  return billing.request({
+    plan: name,
+    isTest: billingIsTest(),
+    // Back into the embedded app inside the Shopify admin (not the bare app URL).
+    returnUrl: `https://admin.shopify.com/store/${shop.split(".")[0]}/apps/${process.env.SHOPIFY_API_KEY}/app/plan?billing=return&plan=${encodeURIComponent(planKey)}`,
+    ...(trialDays ? { trialDays } : {}),
+  });
+}
+
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, billing } = await authenticate.admin(request);
+  const url = new URL(request.url);
+  // Back from Shopify's approval screen: read the subscription and store it on the backend.
+  if (url.searchParams.get("billing") === "return") {
+    const sub = await activeSubscription(billing).catch(() => null);
+    const planKey = url.searchParams.get("plan") || "";
+    if (sub) await syncBackend(session.shop, sub, "approved");
+    const q = new URLSearchParams({ billed: sub ? sub.plan : "", wanted: planKey });
+    if (url.searchParams.get("host")) q.set("host", url.searchParams.get("host"));
+    q.set("shop", session.shop);
+    return redirect(`/app/plan?${q}`);
+  }
+  // Opened from the dashboard with a plan preselected: go straight to Shopify.
+  const pick = url.searchParams.get("pick");
+  if (pick) {
+    const res0 = await backendFetch(session.shop, "/my-store/plan");
+    const trial = res0.ok ? res0.data.trial : null;
+    if (pick === "free") { await cancelAll(billing).catch(() => 0); await syncBackend(session.shop, null, "picked_free"); }
+    else return requestPlan(billing, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial);
+  }
   const res = await backendFetch(session.shop, "/my-store/plan");
   return json({
     data: res.ok && res.data.success ? res.data : null,
     error: res.ok && res.data.success ? null : "Could not load your plan. Please refresh the page.",
     dashboardPlanUrl: dashboardUrl(session.shop, "plan"),
+    billed: url.searchParams.get("billed") || null,
+    wanted: url.searchParams.get("wanted") || null,
+    billingTest: billingIsTest(),
   });
 };
 
 export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, billing } = await authenticate.admin(request);
   const form = await request.formData();
   const type = String(form.get("actionType") || "select_plan");
   if (type === "dismiss_prompt") {
     const res = await backendFetch(session.shop, "/my-store/prompts/dismiss", { method: "POST", body: { key: String(form.get("key") || "") } });
     return json({ ok: !!(res.ok && res.data.success), closes: true });
   }
-  // The merchant's choice applies right away; paid plans leave a request for billing follow-up.
+  // Paid plans go through Shopify Billing (approval screen, then back here).
+  // Free cancels the Shopify subscription and tells the backend.
   const plan = String(form.get("plan") || "");
-  const res = await backendFetch(session.shop, "/my-store/select-plan", { method: "POST", body: { plan } });
-  if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not change your plan. Please try again." });
-  return json({
-    ok: true,
-    message: `${res.data.plan?.name || "Plan"} plan selected. It is active now${res.data.plan?.price ? "; we will email you about billing, nothing is charged automatically" : ""}.`,
-    plan: res.data.plan,
-    entitlements: res.data.entitlements,
-    request: res.data.pending_request,
-  });
+  const interval = String(form.get("interval") || "monthly") === "yearly" ? "yearly" : "monthly";
+  if (plan === "free") {
+    try { await cancelAll(billing); } catch (e) { return json({ ok: false, message: `Could not cancel the subscription on Shopify: ${e.message}` }); }
+    const res = await syncBackend(session.shop, null, "picked_free");
+    if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not change your plan. Please try again." });
+    return json({ ok: true, message: "You are on the Free plan. Your subscribers, campaigns and automations are all kept.", plan: res.data.plan, entitlements: res.data.entitlements });
+  }
+  const res0 = await backendFetch(session.shop, "/my-store/plan");
+  try {
+    return await requestPlan(billing, session.shop, plan, interval, res0.ok ? res0.data.trial : null);
+  } catch (e) {
+    if (e instanceof Response) throw e;
+    return json({ ok: false, message: `Shopify could not start the subscription: ${e.message}` });
+  }
 };
 
 export default function PlanPage() {
-  const { data, error, dashboardPlanUrl } = useLoaderData();
+  const { data, error, dashboardPlanUrl, billed, wanted, billingTest } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
-  const busyPlan = navigation.state === "submitting" ? navigation.formData?.get("plan") : null;
+  const busyPlan = navigation.state !== "idle" ? navigation.formData?.get("plan") : null;
+  const [yearly, setYearly] = useState(data?.billing?.interval === "yearly");
 
   const usage = result?.entitlements?.usage || data?.usage;
   const plan = result?.plan || data?.plan;
   const trial = result?.entitlements?.trial || data?.trial;
   const onTrial = !!trial?.active;
   const plans = data?.plans || [];
-  const pending = result ? result.request || null : data?.pending_request || null;
+  const billing = result?.entitlements?.billing || data?.billing || null;
   const unlimitedNow = onTrial || usage?.limit === null;
   const pct = unlimitedNow ? 0 : Math.min(100, Number(usage?.percent) || 0);
   const tone = pct >= 100 ? "critical" : pct >= 80 ? "highlight" : "primary";
   const curIdx = plans.findIndex((p) => p.key === plan?.key);
 
   const selectPlan = (p) => {
-    const allowance = p.limit === null ? "unlimited impressions" : `${num(p.limit)} impressions a month`;
-    const ok = window.confirm(`Select the ${p.name} plan (${allowance}${p.price ? `, ${usd(p.price)}/month` : ", free"})?${p.price ? " It applies right away; we will email you about billing, nothing is charged automatically." : ""}`);
-    if (ok) submit({ actionType: "select_plan", plan: p.key }, { method: "POST" });
+    if (p.price) return submit({ actionType: "select_plan", plan: p.key, interval: yearly ? "yearly" : "monthly" }, { method: "POST" });
+    const ok = window.confirm(billing?.subscription_id ? "Move to Free? Your Shopify subscription is cancelled and the unused part is credited. Everything you built is kept." : "Select the Free plan?");
+    if (ok) submit({ actionType: "select_plan", plan: "free" }, { method: "POST" });
   };
   const leaveReview = () => window.open(data?.review_url || REVIEW_URL_FALLBACK, "_blank", "noopener");
 
@@ -100,6 +147,9 @@ export default function PlanPage() {
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
+            {billed && <Banner tone="success" title={`${plan?.name || billed} plan is active`}><p>Shopify approved the subscription. It is on your Shopify bill from now; every feature of the plan is live.</p></Banner>}
+            {!billed && wanted && <Banner tone="warning" title="The subscription was not approved"><p>Shopify did not confirm the {wanted} plan, so nothing changed. Try again whenever you like.</p></Banner>}
+            {billingTest && <Banner tone="info"><p>Billing is in <b>test mode</b>: Shopify shows the approval screen but does not charge. Set SHOPIFY_BILLING_LIVE=1 on the app to charge for real.</p></Banner>}
             {trial && (
               <Banner
                 tone={onTrial ? "info" : plan?.selected ? "success" : "warning"}
@@ -113,13 +163,9 @@ export default function PlanPage() {
                 </p>
               </Banner>
             )}
-            {pending && (
-              <Banner
-                tone="info"
-                title={`${pending.plan_name} plan selected on ${dateShort(pending.created_at)}`}
-                action={pending.mailto ? { content: "Email us", url: pending.mailto, external: true } : undefined}
-              >
-                <p>It is active now. We will email you about billing; nothing is charged automatically.</p>
+            {billing?.subscription_id && (
+              <Banner tone="success" title={`Billed through Shopify · ${billing.interval === "yearly" ? "yearly" : "monthly"}${billing.test ? " · test" : ""}`}>
+                <p>{billing.period_end ? `Next charge on ${dateShort(billing.period_end)}. ` : ""}The charge appears on your Shopify bill. Change or cancel any time on this page.</p>
               </Banner>
             )}
           </BlockStack>
@@ -163,12 +209,20 @@ export default function PlanPage() {
         {plans.length > 0 && (
           <Layout.Section>
             <BlockStack gap="300">
-              <Text variant="headingMd" as="h2">Choose a plan</Text>
-              <Text tone="subdued">Your choice applies right away. Paid plans are billed after we confirm with you by email; nothing is charged automatically.</Text>
+              <InlineStack align="space-between" blockAlign="center" gap="300">
+                <BlockStack gap="100">
+                  <Text variant="headingMd" as="h2">Choose a plan</Text>
+                  <Text tone="subdued">Paid plans are approved and billed through Shopify; the plan is live the moment you approve.{onTrial ? " Pick one during the trial and the charge starts only when the trial ends." : ""}</Text>
+                </BlockStack>
+                <ButtonGroup variant="segmented">
+                  <Button pressed={!yearly} onClick={() => setYearly(false)}>Monthly</Button>
+                  <Button pressed={yearly} onClick={() => setYearly(true)}>Yearly · 2 months free</Button>
+                </ButtonGroup>
+              </InlineStack>
               <InlineGrid columns={{ xs: 1, md: 3, lg: 5 }} gap="300">
                 {plans.map((p, i) => {
                   const isCurrent = p.key === plan?.key && !plan?.custom_limit;
-                  const isSelected = isCurrent && plan?.selected;
+                  const isSelected = isCurrent && plan?.selected && (!p.price || !billing?.interval || billing.interval === (yearly ? "yearly" : "monthly"));
                   const upgrade = i > curIdx || !plan?.selected;
                   return (
                     <Card key={p.key}>
@@ -177,8 +231,8 @@ export default function PlanPage() {
                           <Text variant="headingMd" as="h3">{p.name}</Text>
                           {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : null}
                         </InlineStack>
-                        <Text variant="headingXl" as="p">{p.price === null ? "Custom" : p.price ? usd(p.price) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / month</Text> : null}</Text>
-                        {p.price ? <Text tone="subdued" variant="bodySm">or {usd(p.price * (data?.annual_months || 10))} / year (2 months free)</Text> : null}
+                        <Text variant="headingXl" as="p">{p.price === null ? "Custom" : p.price ? (yearly ? usd(p.price * (data?.annual_months || 10)) : usd(p.price)) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / {yearly ? "year" : "month"}</Text> : null}</Text>
+                        {p.price ? <Text tone="subdued" variant="bodySm">{yearly ? `${usd(p.price)} / month billed yearly · 2 months free` : `or ${usd(p.price * (data?.annual_months || 10))} / year (2 months free)`}</Text> : null}
                         <Box background="bg-surface-secondary" padding="200" borderRadius="200">
                           <Text fontWeight="semibold">{p.limit === null ? "Unlimited impressions" : `${num(p.limit)} impressions / month`}</Text>
                         </Box>
@@ -187,12 +241,12 @@ export default function PlanPage() {
                           {p.features.map((f) => <List.Item key={f}>{f}</List.Item>)}
                         </List>
                         {isSelected ? (
-                          <Button disabled fullWidth>Selected</Button>
+                          <Button disabled fullWidth>{p.price ? "Current plan" : "Selected"}</Button>
                         ) : p.price === null ? (
                           <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Scale plan")}`} external>Contact us</Button>
                         ) : (
                           <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => selectPlan(p)}>
-                            Select {p.name}
+                            {p.price ? (isCurrent ? `Switch to ${yearly ? "yearly" : "monthly"}` : `Choose ${p.name}`) : "Move to Free"}
                           </Button>
                         )}
                       </BlockStack>
@@ -209,7 +263,7 @@ export default function PlanPage() {
             <Card>
               <InlineStack align="space-between" blockAlign="center" gap="300">
                 <BlockStack gap="100">
-                  <Text variant="headingMd" as="h3">Need Scale, a custom allowance, or yearly billing?</Text>
+                  <Text variant="headingMd" as="h3">Need Scale or a custom allowance?</Text>
                   <Text tone="subdued">Write to us and we will set it up for your store.</Text>
                 </BlockStack>
                 <Button url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush custom plan")}`} external>
