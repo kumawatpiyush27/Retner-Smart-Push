@@ -1,424 +1,231 @@
+{% comment %}
+  Retner SmartPush subscribe popup. The design (layout, colours, text, timing)
+  comes from the app: /apps/push/config returns `popup` when the merchant
+  chose a design in the app's Popups tab. Until then the theme-editor
+  settings below are used. The CSS (.rp-*) is mirrored in the app's
+  PopupPreview.jsx so the preview matches the storefront exactly.
+{% endcomment %}
+
 {% style %}
-  /* ─── Base Popup ─── */
-  .retner-push-popup {
-    position: fixed;
-    bottom: 24px;
-    right: 24px;
-    background: {{ block.settings.bg_color }};
-    color: {{ block.settings.text_color }};
-    padding: 0;
-    border-radius: 16px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.18), 0 4px 16px rgba(0,0,0,0.12);
-    z-index: 9999999;
-    width: 320px;
-    display: none;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    overflow: hidden;
-    border: 1px solid rgba(255,255,255,0.15);
-  }
-  .retner-push-popup.active {
-    display: block;
-    animation: retnerSlideUp 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
+  #retnerPushRoot { --rp-accent: {{ block.settings.btn_color }}; --rp-bg: {{ block.settings.bg_color }}; --rp-text: {{ block.settings.text_color }}; --rp-radius: 16px; --rp-on-accent: #ffffff; }
+  #retnerPushRoot .rp { position: fixed; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--rp-text); background: var(--rp-bg); border-radius: var(--rp-radius); box-shadow: 0 20px 60px rgba(0,0,0,.18), 0 4px 16px rgba(0,0,0,.12); overflow: hidden; width: 320px; max-width: calc(100% - 24px); z-index: 9999999; display: none; }
+  #retnerPushRoot .rp.active { display: block; animation: rpIn .45s cubic-bezier(.34,1.56,.64,1); }
+  #retnerPushRoot .rp.rp-corner { bottom: 24px; right: 24px; }
+  #retnerPushRoot .rp.rp-corner.rp-left { right: auto; left: 24px; }
+  #retnerPushRoot .rp.rp-center { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 360px; }
+  #retnerPushRoot .rp.rp-center.active { animation: rpPop .35s cubic-bezier(.34,1.56,.64,1); }
+  #retnerPushRoot .rp.rp-topbar { top: 0; left: 0; right: 0; width: auto; max-width: none; border-radius: 0; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+  #retnerPushRoot .rp.rp-topbar.active { animation: rpDown .4s ease-out; }
+  #retnerPushRoot .rp-shade { position: fixed; inset: 0; background: rgba(17,24,39,.45); z-index: 9999998; display: none; }
+  #retnerPushRoot .rp-shade.active { display: block; }
+  @keyframes rpIn { from { transform: translateY(80px); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
+  @keyframes rpPop { from { transform: translate(-50%, -46%) scale(.96); opacity: 0 } to { transform: translate(-50%, -50%) scale(1); opacity: 1 } }
+  @keyframes rpDown { from { transform: translateY(-100%) } to { transform: translateY(0) } }
+  #retnerPushRoot .rp-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: #fff; background: var(--rp-accent); position: relative; }
+  #retnerPushRoot .rp-head.rp-gradient { background: linear-gradient(120deg, var(--rp-accent), #f97316); }
+  #retnerPushRoot .rp-head.rp-none { background: transparent; color: var(--rp-text); padding-bottom: 0; }
+  #retnerPushRoot .rp-logo { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; background: rgba(255,255,255,.25); flex-shrink: 0; }
+  #retnerPushRoot .rp-store { font-weight: 700; font-size: 14px; flex: 1; }
+  #retnerPushRoot .rp-x { width: 26px; height: 26px; border-radius: 50%; background: rgba(127,127,127,.25); border: 0; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; padding: 0; flex-shrink: 0; }
+  #retnerPushRoot .rp-body { padding: 16px 16px 12px; }
+  #retnerPushRoot .rp-center .rp-body { padding: 18px 20px 16px; text-align: center; }
+  #retnerPushRoot .rp-center .rp-head { justify-content: center; }
+  #retnerPushRoot .rp-center .rp-head .rp-x { position: absolute; top: 10px; right: 10px; }
+  #retnerPushRoot .rp-center .rp-logo { width: 56px; height: 56px; border-radius: 14px; }
+  #retnerPushRoot .rp-center .rp-store { display: none; }
+  #retnerPushRoot .rp-title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; line-height: 1.3; margin: 0; color: inherit; }
+  #retnerPushRoot .rp-center .rp-title { justify-content: center; font-size: 18px; }
+  #retnerPushRoot .rp-bell { font-size: 24px; display: inline-block; animation: rpBell 2s ease-in-out infinite; transform-origin: top center; }
+  @keyframes rpBell { 0%,100% { transform: rotate(0) } 10% { transform: rotate(14deg) } 20% { transform: rotate(-12deg) } 30% { transform: rotate(10deg) } 40% { transform: rotate(-8deg) } 50% { transform: rotate(6deg) } 60% { transform: rotate(0) } }
+  #retnerPushRoot .rp-msg { font-size: 13px; margin: 6px 0 0; opacity: .78; line-height: 1.5; color: inherit; }
+  #retnerPushRoot .rp-badge { display: inline-flex; align-items: center; gap: 6px; background: linear-gradient(135deg, #fff3cd, #ffe08a); border: 1px solid #f0c040; border-radius: 8px; padding: 7px 12px; margin: 12px 0 0; font-size: 12px; font-weight: 700; color: #7c5200; }
+  #retnerPushRoot .rp-actions { display: flex; gap: 8px; margin-top: 14px; }
+  #retnerPushRoot .rp-center .rp-actions { flex-direction: column; }
+  #retnerPushRoot .rp-allow { background: var(--rp-accent); color: var(--rp-on-accent); border: 0; padding: 11px 16px; border-radius: calc(var(--rp-radius) * .6 + 4px); font-weight: 700; font-size: 13px; flex: 1; cursor: pointer; font-family: inherit; }
+  #retnerPushRoot .rp-allow:hover { opacity: .9; }
+  #retnerPushRoot .rp-later { background: transparent; border: 1px solid rgba(127,127,127,.35); color: inherit; padding: 11px 14px; border-radius: calc(var(--rp-radius) * .6 + 4px); font-size: 12px; opacity: .7; cursor: pointer; font-family: inherit; }
+  #retnerPushRoot .rp-brand { text-align: center; margin-top: 12px; font-size: 10px; opacity: .6; letter-spacing: .3px; }
+  #retnerPushRoot .rp-brand a { color: inherit; text-decoration: none; font-weight: 600; }
+  #retnerPushRoot .rp-topbar .rp-head { display: none; }
+  #retnerPushRoot .rp-topbar .rp-body { display: flex; align-items: center; gap: 14px; padding: 10px 16px; }
+  #retnerPushRoot .rp-topbar .rp-msg { margin: 0; flex: 1; }
+  #retnerPushRoot .rp-topbar .rp-title { font-size: 14px; white-space: nowrap; }
+  #retnerPushRoot .rp-topbar .rp-badge, #retnerPushRoot .rp-topbar .rp-brand { display: none; }
+  #retnerPushRoot .rp-topbar .rp-actions { margin: 0; }
+  #retnerPushRoot .rp-topbar .rp-allow { padding: 8px 14px; flex: none; }
+  #retnerPushRoot .rp-topbar .rp-later { padding: 8px 10px; }
+  #retnerPushRoot .rp-hidden { display: none !important; }
+  /* Phones: every layout becomes a sheet from the bottom edge. */
   @media (max-width: 768px) {
-    .retner-push-popup {
-      right: 12px;
-      left: 12px;
-      bottom: 20px;
-      width: auto;
-    }
+    #retnerPushRoot .rp, #retnerPushRoot .rp.rp-corner, #retnerPushRoot .rp.rp-center { left: 0; right: 0; bottom: 0; top: auto; transform: none; width: auto; max-width: none; border-radius: var(--rp-radius) var(--rp-radius) 0 0; }
+    #retnerPushRoot .rp.rp-center.active, #retnerPushRoot .rp.rp-corner.active { animation: rpIn .4s ease-out; }
+    #retnerPushRoot .rp-body { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+    #retnerPushRoot .rp-allow { padding: 14px 16px; font-size: 14px; }
+    #retnerPushRoot .rp.rp-topbar { top: 0; bottom: auto; border-radius: 0; }
+    #retnerPushRoot .rp-topbar .rp-body { flex-wrap: wrap; }
   }
-  @keyframes retnerSlideUp {
-    from { transform: translateY(80px); opacity: 0; }
-    to   { transform: translateY(0);    opacity: 1; }
-  }
-
-  /* ─── Header Band ─── */
-  .retner-popup-header {
-    background: {{ block.settings.btn_color }};
-    padding: 14px 16px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    position: relative;
-  }
-  .retner-popup-logo {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    object-fit: cover;
-    background: rgba(255,255,255,0.2);
-    flex-shrink: 0;
-  }
-  .retner-popup-logo-placeholder {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: rgba(255,255,255,0.25);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
-    flex-shrink: 0;
-  }
-  .retner-popup-store-name {
-    color: white;
-    font-weight: 700;
-    font-size: 14px;
-    flex: 1;
-  }
-  .retner-close-btn {
-    background: rgba(255,255,255,0.2);
-    border: none;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    font-size: 14px;
-    line-height: 1;
-    padding: 0;
-    flex-shrink: 0;
-    transition: background 0.2s;
-  }
-  .retner-close-btn:hover { background: rgba(255,255,255,0.35); }
-
-  /* ─── Body ─── */
-  .retner-popup-body { padding: 18px 18px 14px; }
-
-  /* Animated Bell */
-  .retner-bell-wrap {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 10px;
-  }
-  .retner-bell {
-    font-size: 28px;
-    display: inline-block;
-    animation: retnerBell 2s ease-in-out infinite;
-    transform-origin: top center;
-  }
-  @keyframes retnerBell {
-    0%,100% { transform: rotate(0deg); }
-    10%      { transform: rotate(14deg); }
-    20%      { transform: rotate(-12deg); }
-    30%      { transform: rotate(10deg); }
-    40%      { transform: rotate(-8deg); }
-    50%      { transform: rotate(6deg); }
-    60%      { transform: rotate(0deg); }
-  }
-  .retner-popup-title {
-    font-size: 16px;
-    font-weight: 700;
-    margin: 0;
-    line-height: 1.3;
-    color: {{ block.settings.text_color }};
-  }
-  .retner-popup-msg {
-    font-size: 13px;
-    margin: 6px 0 0;
-    opacity: 0.75;
-    line-height: 1.5;
-    color: {{ block.settings.text_color }};
-  }
-
-  /* ─── Offer Badge ─── */
-  .retner-offer-badge {
-    display: {% if block.settings.offer_text != blank %}flex{% else %}none{% endif %};
-    align-items: center;
-    gap: 6px;
-    background: linear-gradient(135deg, #fff3cd, #ffe08a);
-    border: 1px solid #f0c040;
-    border-radius: 8px;
-    padding: 7px 12px;
-    margin: 12px 0 0;
-    font-size: 12px;
-    font-weight: 700;
-    color: #7c5200;
-  }
-  .retner-offer-badge span { font-size: 15px; }
-
-  /* ─── Buttons ─── */
-  .retner-popup-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 14px;
-  }
-  .retner-btn-allow {
-    background: {{ block.settings.btn_color }};
-    color: white;
-    border: none;
-    padding: 11px 16px;
-    border-radius: 10px;
-    cursor: pointer;
-    font-weight: 700;
-    font-size: 13px;
-    flex: 1;
-    transition: opacity 0.2s, transform 0.15s;
-  }
-  .retner-btn-allow:hover { opacity: 0.88; transform: scale(0.98); }
-  .retner-btn-later {
-    background: transparent;
-    border: 1px solid rgba(0,0,0,0.1);
-    padding: 11px 14px;
-    border-radius: 10px;
-    cursor: pointer;
-    font-size: 12px;
-    color: {{ block.settings.text_color }};
-    opacity: 0.6;
-    transition: opacity 0.2s;
-  }
-  .retner-btn-later:hover { opacity: 1; }
-
-  /* ─── iOS Guide Panel ─── */
-  .retner-ios-guide {
-    display: none;
-    padding: 16px;
-    text-align: center;
-    font-size: 13px;
-    color: {{ block.settings.text_color }};
-  }
-  .retner-ios-guide .retner-ios-steps {
-    text-align: left;
-    background: rgba(0,0,0,0.04);
-    border-radius: 10px;
-    padding: 12px;
-    margin-top: 10px;
-    line-height: 2;
-  }
-
-  /* ─── Success Toast ─── */
-  .retner-success-toast {
-    position: fixed;
-    bottom: 30px;
-    left: 50%;
-    transform: translateX(-50%) translateY(80px);
-    background: #1a1a1a;
-    color: white;
-    padding: 12px 24px;
-    border-radius: 30px;
-    font-size: 14px;
-    font-weight: 600;
-    z-index: 10000000;
-    opacity: 0;
-    transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-    pointer-events: none;
-    white-space: nowrap;
-    box-shadow: 0 8px 30px rgba(0,0,0,0.3);
-  }
-  .retner-success-toast.show {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
-
-  .retner-popup-brand {
-    text-align: center;
-    margin-top: 14px;
-    font-size: 10px;
-    opacity: 0.65;
-    font-family: inherit;
-    letter-spacing: 0.3px;
-  }
-  .retner-popup-brand a {
-    color: {{ block.settings.text_color }};
-    text-decoration: none;
-    font-weight: 600;
-  }
-  .retner-popup-brand a:hover {
-    text-decoration: underline;
-  }
+  /* iOS guide */
+  #retnerPushRoot .rp-ios { display: none; padding: 16px; text-align: center; font-size: 13px; }
+  #retnerPushRoot .rp-ios .rp-ios-steps { text-align: left; background: rgba(127,127,127,.12); border-radius: 10px; padding: 12px; margin-top: 10px; line-height: 2; }
+  /* success toast */
+  #retnerSuccessToast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(80px); background: #1a1a1a; color: #fff; padding: 12px 24px; border-radius: 30px; font-size: 14px; font-weight: 600; z-index: 10000000; opacity: 0; transition: all .4s cubic-bezier(.34,1.56,.64,1); pointer-events: none; white-space: nowrap; box-shadow: 0 8px 30px rgba(0,0,0,.3); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  #retnerSuccessToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 {% endstyle %}
 
-<!-- Main Popup -->
-<div id="retnerPushPopup" class="retner-push-popup" role="dialog" aria-label="Notification Permission">
-  <!-- Header Band -->
-  <div class="retner-popup-header">
-    {% if block.settings.logo_url != blank %}
-      <img
-        src="{{ block.settings.logo_url }}"
-        class="retner-popup-logo"
-        alt="Store logo"
-        onerror="this.style.display='none'"
-      >
-    {% else %}
-      <div class="retner-popup-logo-placeholder">🔔</div>
-    {% endif %}
-    <span class="retner-popup-store-name">{{ shop.name }}</span>
-    <button class="retner-close-btn" onclick="handleRetnerClose()" aria-label="Close">✕</button>
-  </div>
-
-  <!-- Default Body (Web + Android) -->
-  <div class="retner-popup-body" id="retnerDefaultBody">
-    <div class="retner-bell-wrap">
-      <span class="retner-bell">🔔</span>
-      <p class="retner-popup-title">{{ block.settings.title }}</p>
+<div id="retnerPushRoot">
+  <div class="rp-shade" id="retnerPushShade"></div>
+  <div id="retnerPushPopup" class="rp rp-corner" role="dialog" aria-label="Notification permission">
+    <div class="rp-head rp-band" id="retnerPopupHead">
+      <img class="rp-logo" id="retnerPopupLogo" src="{% if block.settings.logo_url != blank %}{{ block.settings.logo_url }}{% else %}https://push-retner.vercel.app/logo.png{% endif %}" alt="" onerror="this.src='https://push-retner.vercel.app/logo.png'">
+      <span class="rp-store">{{ shop.name }}</span>
+      <button class="rp-x" onclick="handleRetnerClose()" aria-label="Close">✕</button>
     </div>
-    <p class="retner-popup-msg">{{ block.settings.message }}</p>
-
-    {% if block.settings.offer_text != blank %}
-      <div class="retner-offer-badge"><span>🎁</span> {{ block.settings.offer_text }}</div>
-    {% endif %}
-
-    <div class="retner-popup-actions">
-      <button class="retner-btn-allow" id="retnerAllowBtn" onclick="handleRetnerAllow()">
-        🔔 {{ block.settings.btn_text }}
-      </button>
-      <button class="retner-btn-later" onclick="handleRetnerClose()">Later</button>
+    <div class="rp-body" id="retnerDefaultBody">
+      <p class="rp-title"><span class="rp-bell" id="retnerBell">🔔</span><span id="retnerPopupTitle">{{ block.settings.title }}</span></p>
+      <p class="rp-msg" id="retnerPopupMsg">{{ block.settings.message }}</p>
+      <div class="rp-badge{% if block.settings.offer_text == blank %} rp-hidden{% endif %}" id="retnerPopupBadge"><span>🎁</span><span id="retnerPopupBadgeText">{{ block.settings.offer_text }}</span></div>
+      <div class="rp-actions">
+        <button class="rp-allow" id="retnerAllowBtn" onclick="handleRetnerAllow()"><span id="retnerAllowBell">🔔 </span><span id="retnerAllowText">{{ block.settings.btn_text }}</span></button>
+        <button class="rp-later" id="retnerLaterBtn" onclick="handleRetnerClose()">Later</button>
+      </div>
+      <div class="rp-brand" id="retnerPopupBrand">Powered by <a href="https://retner.ai" target="_blank" rel="noopener noreferrer">Retner.ai</a></div>
     </div>
-
-    <!-- ⬇️ Powered By Branding -->
-    <div class="retner-popup-brand">
-      Powered by <a href="https://retner.ai" target="_blank" rel="noopener noreferrer">Retner.ai</a>
+    <div class="rp-ios" id="retnerIosGuide">
+      <p style="font-weight:700; font-size:15px; margin:0 0 4px;">Enable notifications on iPhone 📱</p>
+      <p style="opacity:.7; margin:0 0 10px; font-size:12px;">Three quick steps:</p>
+      <div class="rp-ios-steps">
+        <div>1️⃣ Tap <strong>Share</strong> in Safari <strong>⬆️</strong></div>
+        <div>2️⃣ Choose <strong>"Add to Home Screen"</strong></div>
+        <div>3️⃣ Open the store from your Home Screen and tap <strong>Allow</strong></div>
+      </div>
+      <button class="rp-allow" style="margin-top:14px;width:100%;" onclick="handleRetnerClose()">Got it ✓</button>
     </div>
-  </div>
-
-  <!-- iOS Guide Body (shown only on iPhone/iPad) -->
-  <div class="retner-ios-guide" id="retnerIosGuide">
-    <p style="font-weight:700; font-size:15px; margin:0 0 4px;">Enable Notifications on iPhone 📱</p>
-    <p style="opacity:0.7; margin:0 0 10px; font-size:12px;">Follow these quick steps to subscribe:</p>
-    <div class="retner-ios-steps">
-      <div>1️⃣ Tap <strong>Share</strong> button in Safari <strong>⬆️</strong></div>
-      <div>2️⃣ Select <strong>"Add to Home Screen"</strong></div>
-      <div>3️⃣ Open the app from your home screen</div>
-      <div>4️⃣ Tap <strong>"Allow Notifications"</strong></div>
-    </div>
-    <button class="retner-btn-allow" style="margin-top:14px;width:100%;" onclick="handleRetnerClose()">
-      Got it! ✓
-    </button>
   </div>
 </div>
 
-<!-- Success Toast -->
-<div id="retnerSuccessToast" class="retner-success-toast">✅ You're subscribed! You'll now get updates.</div>
+<div id="retnerSuccessToast">✅ You're subscribed! You'll now get updates.</div>
 
 <script src="{{ 'retner-push.js' | asset_url }}" defer></script>
 
 <script>
   (function() {
-    // ── Detect iOS ──
     var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-    var isStandalone = window.navigator.standalone === true; // PWA / home screen mode
+    var isStandalone = window.navigator.standalone === true;
+    var isThemeEditor = window.location.search.includes('preview_theme_id') || window.self !== window.top;
+    var $ = function (id) { return document.getElementById(id); };
+
+    // Theme-editor values are the fallback design.
+    var design = {
+      layout: 'corner', position: 'right', header: 'band', radius: 16,
+      accent: {{ block.settings.btn_color | json }}, bg: {{ block.settings.bg_color | json }}, text: {{ block.settings.text_color | json }},
+      title: {{ block.settings.title | json }}, message: {{ block.settings.message | json }}, allow_text: {{ block.settings.btn_text | json }}, later_text: 'Later',
+      badge_text: {{ block.settings.offer_text | json }}, show_bell: true, show_brand: true,
+      delay: {{ block.settings.delay | default: 5 }}, later_days: 1, logo_url: {{ block.settings.logo_url | json }}
+    };
+    var bypassTheme = {{ block.settings.bypass_custom_popup | json }};
+
+    function onAccent(hex) {
+      var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+      if (!m) return '#ffffff';
+      var r = parseInt(m[1], 16) / 255, g = parseInt(m[2], 16) / 255, b = parseInt(m[3], 16) / 255;
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.6 ? '#111827' : '#ffffff';
+    }
+    // Applies a design (theme fallback merged with the app's choice) to the DOM.
+    function applyDesign(d, storeLogo) {
+      var root = $('retnerPushRoot'), p = $('retnerPushPopup'); if (!root || !p) return;
+      root.style.setProperty('--rp-accent', d.accent); root.style.setProperty('--rp-bg', d.bg); root.style.setProperty('--rp-text', d.text);
+      root.style.setProperty('--rp-radius', (d.radius || 0) + 'px'); root.style.setProperty('--rp-on-accent', onAccent(d.accent));
+      p.className = 'rp rp-' + d.layout + (d.position === 'left' ? ' rp-left' : '');
+      $('retnerPopupHead').className = 'rp-head rp-' + (d.header || 'band');
+      var logo = d.logo_url || storeLogo; if (logo) $('retnerPopupLogo').src = logo;
+      $('retnerPopupTitle').textContent = d.title || '';
+      $('retnerPopupMsg').textContent = d.message || ''; $('retnerPopupMsg').classList.toggle('rp-hidden', !d.message);
+      $('retnerPopupBadgeText').textContent = d.badge_text || ''; $('retnerPopupBadge').classList.toggle('rp-hidden', !d.badge_text);
+      $('retnerAllowText').textContent = d.allow_text || 'Allow notifications'; $('retnerLaterBtn').textContent = d.later_text || 'Later';
+      $('retnerBell').classList.toggle('rp-hidden', !d.show_bell); $('retnerAllowBell').classList.toggle('rp-hidden', !d.show_bell);
+      $('retnerPopupBrand').classList.toggle('rp-hidden', !d.show_brand);
+    }
+    function showPopup() {
+      var p = $('retnerPushPopup'); if (!p) return;
+      p.classList.add('active');
+      if (design.layout === 'center') $('retnerPushShade').classList.add('active');
+      sessionStorage.setItem('retnerPopupShown', 'true');
+    }
+    window.__retnerHidePopup = function () {
+      var p = $('retnerPushPopup'); if (p) p.classList.remove('active');
+      var sh = $('retnerPushShade'); if (sh) sh.classList.remove('active');
+    };
+    window.__retnerLaterDays = function () { return design.later_days; };
 
     var initPopup = async function() {
-      var isThemeEditor = window.location.search.includes('preview_theme_id') || window.self !== window.top;
-      if (isThemeEditor) {
-        setTimeout(function() {
-          var p = document.getElementById('retnerPushPopup');
-          if (p) p.classList.add('active');
-        }, {{ block.settings.delay | times: 1000 }});
-        return;
-      }
-
+      applyDesign(design, '');
+      if (isThemeEditor) { setTimeout(showPopup, design.delay * 1000); return; }
       if (sessionStorage.getItem('retnerPopupShown')) return;
 
-      // iOS but NOT running as home screen app
+      // iPhone/iPad outside a Home Screen web app: web push cannot work, show the guide once.
       if (isIOS && !isStandalone) {
-        // Show iOS guide unless already subscribed
         if (!localStorage.getItem('retnerIosGuideShown')) {
           setTimeout(function() {
-            var p = document.getElementById('retnerPushPopup');
-            var defaultBody = document.getElementById('retnerDefaultBody');
-            var iosGuide = document.getElementById('retnerIosGuide');
-            if (p && defaultBody && iosGuide) {
-              defaultBody.style.display = 'none';
-              iosGuide.style.display = 'block';
-              p.classList.add('active');
-              sessionStorage.setItem('retnerPopupShown', 'true');
-              localStorage.setItem('retnerIosGuideShown', 'true');
-            }
-          }, {{ block.settings.delay | times: 1000 }});
+            $('retnerDefaultBody').style.display = 'none'; $('retnerIosGuide').style.display = 'block';
+            showPopup(); localStorage.setItem('retnerIosGuideShown', 'true');
+          }, design.delay * 1000);
         }
         return;
       }
-
-      // Check browser permission
       if ('Notification' in window) {
         var perm = Notification.permission;
-        if (perm === 'granted') {
-          localStorage.setItem('pushNotificationSubscribed', 'true');
-          return;
-        }
+        if (perm === 'granted') { localStorage.setItem('pushNotificationSubscribed', 'true'); return; }
         if (perm === 'denied') return;
-      } else {
-        console.log('[Retner] Notifications are not supported on this browser/device.');
-        return;
-      }
+      } else { return; }
 
-      // Maybe Later throttle (24h)
-      var ml = localStorage.getItem('retnerMaybeLater');
-      if (ml && ((Date.now() - parseInt(ml)) / 3600000 < 24)) return;
-
-      // ── Fetch Backend Config ──
-      var directPromptEnabled = false;
+      // The app's design and settings (cached by the proxy for 5 minutes).
+      var directPromptEnabled = false, storeLogo = '';
       try {
         var response = await fetch('/apps/push/config');
         var config = await response.json();
         if (config.success) {
-          directPromptEnabled = config.direct_prompt_enabled;
+          directPromptEnabled = !!config.direct_prompt_enabled; storeLogo = config.store_logo || '';
+          if (config.popup && typeof config.popup === 'object') { for (var k in config.popup) design[k] = config.popup[k]; }
         }
-      } catch (e) {
-        console.error('[Retner] Failed to fetch push config', e);
-      }
+      } catch (e) { console.error('[Retner] Failed to fetch push config', e); }
+      applyDesign(design, storeLogo);
 
-      var bypassPopup = {{ block.settings.bypass_custom_popup | json }} || directPromptEnabled;
-      
-      if (bypassPopup && !isThemeEditor) {
+      // "Later" hides it for the configured number of days.
+      var ml = localStorage.getItem('retnerMaybeLater');
+      if (ml && design.later_days > 0 && ((Date.now() - parseInt(ml)) / 86400000 < design.later_days)) return;
+
+      if ((bypassTheme || directPromptEnabled)) {
         setTimeout(async function() {
           if (window.PushNotifications) {
             var result = await window.PushNotifications.subscribe();
-            if (result && result.success) {
-              var toast = document.getElementById('retnerSuccessToast');
-              if (toast) {
-                toast.classList.add('show');
-                setTimeout(function() { toast.classList.remove('show'); }, 4000);
-              }
-            }
+            if (result && result.success) retnerToast();
           }
-        }, {{ block.settings.delay | times: 1000 }});
+        }, design.delay * 1000);
         sessionStorage.setItem('retnerPopupShown', 'true');
         return;
       }
-
-      setTimeout(function() {
-        var p = document.getElementById('retnerPushPopup');
-        if (p) {
-          p.classList.add('active');
-          sessionStorage.setItem('retnerPopupShown', 'true');
-        }
-      }, {{ block.settings.delay | times: 1000 }});
+      setTimeout(showPopup, design.delay * 1000);
     };
 
-    if (document.readyState === 'complete' || document.readyState === 'interactive') {
-      setTimeout(initPopup, 1);
-    } else {
-      document.addEventListener('DOMContentLoaded', initPopup);
-    }
+    if (document.readyState === 'complete' || document.readyState === 'interactive') setTimeout(initPopup, 1);
+    else document.addEventListener('DOMContentLoaded', initPopup);
   })();
 
+  function retnerToast() {
+    var toast = document.getElementById('retnerSuccessToast');
+    if (toast) { toast.classList.add('show'); setTimeout(function() { toast.classList.remove('show'); }, 4000); }
+  }
   async function handleRetnerAllow() {
     var btn = document.getElementById('retnerAllowBtn');
     if (btn) { btn.textContent = '⏳ Subscribing…'; btn.disabled = true; }
-
-    document.getElementById('retnerPushPopup').classList.remove('active');
-
+    if (window.__retnerHidePopup) window.__retnerHidePopup();
     if (window.PushNotifications) {
       var result = await window.PushNotifications.subscribe();
-      if (result && result.success) {
-        var toast = document.getElementById('retnerSuccessToast');
-        if (toast) {
-          toast.classList.add('show');
-          setTimeout(function() { toast.classList.remove('show'); }, 4000);
-        }
-      }
+      if (result && result.success) retnerToast();
     }
   }
-
   function handleRetnerClose() {
-    document.getElementById('retnerPushPopup').classList.remove('active');
+    if (window.__retnerHidePopup) window.__retnerHidePopup();
     localStorage.setItem('retnerMaybeLater', Date.now().toString());
   }
 </script>
@@ -428,6 +235,7 @@
   "name": "Push Notification Popup",
   "target": "body",
   "settings": [
+    { "type": "paragraph", "content": "Design the popup in the Retner SmartPush app → Popups (ready designs, colours, text, timing). The settings below are used only until you choose a design there." },
     { "type": "checkbox", "id": "bypass_custom_popup", "label": "Bypass First Popup (Directly show Browser Prompt)", "default": false },
     { "type": "text", "id": "title", "label": "Popup Title", "default": "Stay Updated! 🔔" },
     {

@@ -9,15 +9,25 @@ export const loader = async ({ request }) => {
   const proxy = verifyAppProxy(request);
   if (!proxy) return json({ success: false }, { status: 401 });
   try {
-    const [rows] = await Promise.all([
-      prisma.$queryRawUnsafe(
-        `SELECT direct_prompt_enabled FROM stores WHERE store_id = $1`,
-        proxy.storeId
-      ),
-      recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)),
-    ]);
+    let rows;
+    try {
+      [rows] = await Promise.all([
+        prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, popup_settings, logo_url FROM stores WHERE store_id = $1`, proxy.storeId),
+        recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)),
+      ]);
+    } catch (e) {
+      // popup_settings column not created yet (first store before any design was saved)
+      [rows] = await Promise.all([
+        prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, logo_url FROM stores WHERE store_id = $1`, proxy.storeId),
+        recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)),
+      ]);
+    }
+    const row = rows[0] || {};
+    let popup = row.popup_settings;
+    if (typeof popup === "string") { try { popup = JSON.parse(popup); } catch { popup = null; } }
+    // The popup design chosen in the app (null = use the theme editor settings).
     return json(
-      { success: true, direct_prompt_enabled: !!(rows[0] && rows[0].direct_prompt_enabled) },
+      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup: popup || null, store_logo: row.logo_url || "" },
       { headers: { "Cache-Control": "public, max-age=300" } }
     );
   } catch (e) {

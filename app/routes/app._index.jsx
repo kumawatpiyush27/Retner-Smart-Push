@@ -6,7 +6,8 @@ import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
-import { PhoneNotification, ThemeToggleMock, BrowserFrame, RetnerPopupPreview, BrowserPromptPreview, ValueProps, SetupTime, DoneArt } from "../components/WizardArt";
+import { PhoneNotification, ThemeToggleMock, BrowserFrame, BrowserPromptPreview, ValueProps, SetupTime, DoneArt } from "../components/WizardArt";
+import PopupPreview from "../components/PopupPreview";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, inspectStorefront, recordStorefrontHeartbeat, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
@@ -113,10 +114,11 @@ export const loader = async ({ request }) => {
   if (!isOnboarded) {
     try {
       await prisma.$executeRaw`INSERT INTO stores (store_id, store_name, is_onboarded) VALUES (${shopHandle}, ${shopHandle}, false) ON CONFLICT (store_id) DO NOTHING`;
-      const [detailsRes, mediaRes, autoRes] = await Promise.all([
+      const [detailsRes, mediaRes, autoRes, popupRes] = await Promise.all([
         backendFetch(session.shop, "/my-store/details"),
         backendFetch(session.shop, "/my-store/media?limit=60"),
         backendFetch(session.shop, "/my-store/automations"),
+        backendFetch(session.shop, "/my-store/popup"),
       ]);
       const d = detailsRes.ok && detailsRes.data.success ? detailsRes.data.store : {};
       if (autoRes.ok && autoRes.data && autoRes.data.success) automationData = autoRes.data;
@@ -126,8 +128,10 @@ export const loader = async ({ request }) => {
         storeEmail: d.store_email || shop.contactEmail || shop.email || "",
         directPromptEnabled: !!d.direct_prompt_enabled,
         library: mediaRes.ok && mediaRes.data.success ? mediaRes.data.images : [],
+        popup: popupRes.ok && popupRes.data.success ? popupRes.data.settings : null,
+        popupSaved: !!(popupRes.ok && popupRes.data.success && popupRes.data.saved),
       };
-    } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: shop.contactEmail || shop.email || "", directPromptEnabled: false, library: [] }; }
+    } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: shop.contactEmail || shop.email || "", directPromptEnabled: false, library: [], popup: null, popupSaved: false }; }
   }
   const ssoUrl = dashboardUrl(session.shop);
   const tourUrl = dashboardUrl(session.shop, "home", { tour: 1 });
@@ -717,9 +721,17 @@ export default function Index() {
             {result?.step === "optin" && result.ok === false && <Banner tone="critical">{result.message}</Banner>}
             <Card>
               <BlockStack gap="400">
-                <BrowserFrame url={shopDomain.replace(".myshopify.com", ".com")} height={240}>
-                  {directPrompt ? <BrowserPromptPreview domain={shopDomain} /> : <RetnerPopupPreview storeName={storeName || "Your store"} logo={logoUrl} />}
-                </BrowserFrame>
+                {directPrompt ? (
+                  <BrowserFrame url={shopDomain.replace(".myshopify.com", ".com")} height={240}><BrowserPromptPreview domain={shopDomain} /></BrowserFrame>
+                ) : wizard?.popup ? (
+                  <PopupPreview settings={{ ...wizard.popup, logo_url: wizard.popup.logo_url || logoUrl }} storeName={storeName || "Your store"} storeLogo={logoUrl} url={shopDomain.replace(".myshopify.com", ".com")} height={260} />
+                ) : (
+                  <BrowserFrame url={shopDomain.replace(".myshopify.com", ".com")} height={240}><BrowserPromptPreview domain={shopDomain} /></BrowserFrame>
+                )}
+                <InlineStack align="space-between" blockAlign="center" gap="300">
+                  <Text tone="subdued" variant="bodySm">{wizard?.popupSaved ? "This is the design you chose in Popups." : "This is the default design. Pick one of 8 ready designs or change colours and text any time."}</Text>
+                  <Button url="/app/popups">{wizard?.popupSaved ? "Change design" : "Choose a design"}</Button>
+                </InlineStack>
                 <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
                   <Box background={!directPrompt ? "bg-surface-info" : "bg-surface-secondary"} padding="300" borderRadius="300">
                     <BlockStack gap="100"><InlineStack gap="200" blockAlign="center"><Badge tone="success">Recommended</Badge><Text fontWeight="semibold">Retner popup first</Text></InlineStack><Text tone="subdued" variant="bodySm">Explains the value with your name and logo, then the browser asks for permission. Typically 2–3× more subscribers.</Text></BlockStack>
