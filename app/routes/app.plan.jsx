@@ -1,6 +1,6 @@
 import { json, redirect } from "@remix-run/node";
 import { useEffect, useState } from "react";
-import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
+import { useActionData, useLoaderData, useNavigate, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
   Layout,
@@ -50,7 +50,7 @@ export const loader = async ({ request }) => {
   let confirmationUrl = null;
   // Back from Shopify's approval screen: read the subscription and store it on the backend.
   if (url.searchParams.get("billing") === "return") {
-    const sub = await activeSubscription(billing).catch(() => null);
+    const sub = await activeSubscription(billing).catch((e) => { console.error("billing.check failed:", e.message); return null; });
     const planKey = url.searchParams.get("plan") || "";
     if (sub) await syncBackend(session.shop, sub, "approved");
     const q = new URLSearchParams({ billed: sub ? sub.plan : "", wanted: planKey });
@@ -110,9 +110,15 @@ export default function PlanPage() {
   const result = useActionData();
   // Shopify's approval screen must open at the top level (we are inside the admin iframe).
   const goTo = result?.confirmationUrl || confirmationUrl;
-  useEffect(() => { if (goTo) window.open(goTo, "_top"); }, [goTo]);
   const submit = useSubmit();
   const navigation = useNavigation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!goTo) return;
+    window.open(goTo, "_top");
+    // ?pick= came from the dashboard: drop it so a revalidation does not create a second subscription.
+    if (confirmationUrl) navigate("/app/plan", { replace: true });
+  }, [goTo, confirmationUrl, navigate]);
   const busyPlan = navigation.state !== "idle" ? navigation.formData?.get("plan") : (goTo ? result?.plan || null : null);
   const [yearly, setYearly] = useState(data?.billing?.interval === "yearly");
 
