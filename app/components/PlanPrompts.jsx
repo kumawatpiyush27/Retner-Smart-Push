@@ -47,7 +47,7 @@ export default function PlanPrompts({ entitlements, action = "/app" }) {
         <Modal.Section>
           <BlockStack gap="300">
             <Text as="p">
-              Pick the plan you want to continue with: <b>Free</b> (1,000 impressions a month), <b>Starter</b> ($9), <b>Growth</b> ($29) or <b>Pro</b> ($79). Your subscribers, campaigns and automations are all kept.
+              Pick the plan you want to continue with: <b>Free</b> (1,000 impressions a month), <b>Starter</b> ($15) or <b>Growth</b> ($59). Your subscribers, campaigns and automations are all kept.
             </Text>
             <Text as="p" tone="subdued">Enjoying Retner? A review on the App Store helps us a lot.</Text>
           </BlockStack>
@@ -68,8 +68,8 @@ export default function PlanPrompts({ entitlements, action = "/app" }) {
               {u.resets_on ? ` (resets ${new Date(u.resets_on).toLocaleDateString("en-IN", { day: "numeric", month: "short" })})` : ""}. Upgrade to keep your campaigns and automations going.
             </Text>
             <InlineStack gap="200">
-              <Badge>Starter · $9 / month</Badge>
-              <Badge tone="success">Growth · $29 / month</Badge>
+              <Badge>Starter · $15 / month</Badge>
+              <Badge tone="success">Growth · $59 / month</Badge>
             </InlineStack>
           </BlockStack>
         </Modal.Section>

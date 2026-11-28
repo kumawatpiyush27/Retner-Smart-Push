@@ -31,8 +31,8 @@ export const loader = async ({ request }) => {
     let out = popup || null;
     // "Powered by Retner" stays on the Free plan (and after the trial) whatever was saved.
     // Keep in step with backend/plans.js: branding from Starter, lead popup from Growth.
-    const PAID = ["starter", "growth", "pro", "scale", "unlimited"];
-    const LEADS = ["growth", "pro", "scale", "unlimited"];
+    const PAID = ["starter", "growth", "pro", "scale", "custom", "unlimited"];
+    const LEADS = ["growth", "pro", "scale", "custom", "unlimited"];
     const planKey = String(row.plan_key || "");
     const onTrial = row.trial_ends_at && new Date(row.trial_ends_at).getTime() > Date.now();
     const brandLocked = !PAID.includes(planKey) && !onTrial;

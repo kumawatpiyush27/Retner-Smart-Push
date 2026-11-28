@@ -48,7 +48,7 @@ export const action = async ({ request }) => {
   else { let settings = {}; try { settings = JSON.parse(String(form.get("settings") || "{}")); } catch { settings = {}; } body = { [kind]: settings }; }
   const r = await backendFetch(session.shop, "/my-store/popup", { method: "POST", body });
   if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not save." });
-  return json({ ok: true, push: r.data.push, lead: r.data.lead, kind, message: type === "apply_preset" ? (kind === "lead" && body.lead && !body.lead.enabled ? "Design saved. The lead popup goes live once you are on Growth or above." : `Design applied${kind === "lead" ? " and the lead popup is on" : ""}. Live on your storefront within 5 minutes.`) : "Saved. Shoppers see the change within 5 minutes." });
+  return json({ ok: true, push: r.data.push, lead: r.data.lead, kind, message: type === "apply_preset" ? (kind === "lead" && body.lead && !body.lead.enabled ? "Design saved. The lead popup goes live once you are on Growth." : `Design applied${kind === "lead" ? " and the lead popup is on" : ""}. Live on your storefront within 5 minutes.`) : "Saved. Shoppers see the change within 5 minutes." });
 };
 
 const KINDS = [{ id: "push", content: "Subscribe popup" }, { id: "lead", content: "Lead popup" }];
@@ -156,8 +156,8 @@ export default function PopupsPage() {
                 <BlockStack gap="400">
                   <Text variant="headingMd" as="h2">{kind === "lead" ? "Lead popup" : "Subscribe popup"}</Text>
                   {kind === "lead" && data?.lead_popup_unlocked === false ? (
-                    <Banner tone="info" title="The lead popup is part of Growth ($29/month)">
-                      <p>Design it here and preview every layout. It goes live on your storefront, and the phone numbers and emails it collects land in Contacts, once you are on Growth or above.</p>
+                    <Banner tone="info" title="The lead popup is part of Growth ($59/month)">
+                      <p>Design it here and preview every layout. It goes live on your storefront, and the phone numbers and emails it collects land in Contacts, once you are on Growth.</p>
                       <Box paddingBlockStart="200"><Button url="/app/plan" variant="primary">See plans</Button></Box>
                     </Banner>
                   ) : (
@@ -217,7 +217,7 @@ export default function PopupsPage() {
                       <TextField label="Success button" value={s.success_button || ""} onChange={(v) => set("success_button", v)} maxLength={24} autoComplete="off" />
                     </>
                   )}
-                  <Checkbox label='Show "Powered by Retner.ai"' checked={data?.can_remove_branding ? !!s.show_brand : true} disabled={!data?.can_remove_branding} onChange={(v) => set("show_brand", v)} helpText={data?.can_remove_branding ? undefined : "Removing the Retner line is part of Starter ($9) and above."} />
+                  <Checkbox label='Show "Powered by Retner.ai"' checked={data?.can_remove_branding ? !!s.show_brand : true} disabled={!data?.can_remove_branding} onChange={(v) => set("show_brand", v)} helpText={data?.can_remove_branding ? undefined : "Removing the Retner line is part of Starter ($15) and Growth."} />
                   {!data?.can_remove_branding && <Button url="/app/plan" variant="plain">See plans</Button>}
                   <Button variant="primary" onClick={save} loading={busyType === "save"} disabled={!dirty} fullWidth>Save changes</Button>
                 </BlockStack>

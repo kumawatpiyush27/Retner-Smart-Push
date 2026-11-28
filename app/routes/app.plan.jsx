@@ -219,7 +219,7 @@ export default function PlanPage() {
                   <Button pressed={yearly} onClick={() => setYearly(true)}>Yearly · 2 months free</Button>
                 </ButtonGroup>
               </InlineStack>
-              <InlineGrid columns={{ xs: 1, md: 3, lg: 5 }} gap="300">
+              <InlineGrid columns={{ xs: 1, md: 2, lg: 4 }} gap="300">
                 {plans.map((p, i) => {
                   const isCurrent = p.key === plan?.key && !plan?.custom_limit;
                   const isSelected = isCurrent && plan?.selected && (!p.price || !billing?.interval || billing.interval === (yearly ? "yearly" : "monthly"));
@@ -243,7 +243,7 @@ export default function PlanPage() {
                         {isSelected ? (
                           <Button disabled fullWidth>{p.price ? "Current plan" : "Selected"}</Button>
                         ) : p.price === null ? (
-                          <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Scale plan")}`} external>Contact us</Button>
+                          <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Custom plan")}`} external>Contact us</Button>
                         ) : (
                           <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => selectPlan(p)}>
                             {p.price ? (isCurrent ? `Switch to ${yearly ? "yearly" : "monthly"}` : `Choose ${p.name}`) : "Move to Free"}
@@ -263,7 +263,7 @@ export default function PlanPage() {
             <Card>
               <InlineStack align="space-between" blockAlign="center" gap="300">
                 <BlockStack gap="100">
-                  <Text variant="headingMd" as="h3">Need Scale or a custom allowance?</Text>
+                  <Text variant="headingMd" as="h3">Need more than 50,000 impressions a month?</Text>
                   <Text tone="subdued">Write to us and we will set it up for your store.</Text>
                 </BlockStack>
                 <Button url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush custom plan")}`} external>

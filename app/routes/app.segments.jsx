@@ -102,7 +102,7 @@ export default function SegmentsPage() {
           <Layout.Section>
             <Banner tone="warning" title="Unlock your plan to use segments" action={{ content: "Unlock your plan", url: "/app/plan" }}>
               <p>
-                Segments are included in <b>Starter</b> ($9/month) and every plan above it{trial?.ends_at ? ` and were part of your free trial until ${new Date(trial.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}. Your counts keep updating meanwhile; upgrade to send campaigns to a segment.
+                Segments are included in <b>Starter</b> ($15/month) and <b>Growth</b> ($59/month){trial?.ends_at ? ` and were part of your free trial until ${new Date(trial.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}. Your counts keep updating meanwhile; upgrade to send campaigns to a segment.
               </p>
             </Banner>
           </Layout.Section>
