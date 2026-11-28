@@ -1,5 +1,5 @@
 import { json, redirect } from "@remix-run/node";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
@@ -20,7 +20,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate, billingIsTest } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
-import { activeSubscription, billingName, cancelAll, syncBackend } from "../billing.server";
+import { activeSubscription, cancelAll, createSubscription, syncBackend } from "../billing.server";
 import PlanPrompts, { REVIEW_URL_FALLBACK, trialText } from "../components/PlanPrompts";
 
 function usd(value) {
@@ -33,24 +33,21 @@ function dateShort(iso) {
   return iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 }
 
-// Sends the merchant to Shopify's approval screen; Shopify brings them back to ?billing=return.
-async function requestPlan(billing, shop, planKey, interval, trial) {
-  const name = billingName(planKey, interval);
-  if (!name) throw new Error("Unknown plan");
+// Shopify's approval screen URL for a plan; the browser opens it top-level and
+// Shopify brings the merchant back into the embedded app at ?billing=return.
+async function confirmationUrlFor(admin, shop, planKey, interval, trial) {
   // Still on the free trial: the paid plan starts charging when the trial would have ended.
   const trialDays = trial?.active && trial.days_left > 0 ? Math.min(30, Number(trial.days_left)) : 0;
-  return billing.request({
-    plan: name,
-    isTest: billingIsTest(),
-    // Back into the embedded app inside the Shopify admin (not the bare app URL).
+  return createSubscription(admin, {
+    planKey, interval, trialDays,
     returnUrl: `https://admin.shopify.com/store/${shop.split(".")[0]}/apps/${process.env.SHOPIFY_API_KEY}/app/plan?billing=return&plan=${encodeURIComponent(planKey)}`,
-    ...(trialDays ? { trialDays } : {}),
   });
 }
 
 export const loader = async ({ request }) => {
-  const { session, billing } = await authenticate.admin(request);
+  const { session, billing, admin } = await authenticate.admin(request);
   const url = new URL(request.url);
+  let confirmationUrl = null;
   // Back from Shopify's approval screen: read the subscription and store it on the backend.
   if (url.searchParams.get("billing") === "return") {
     const sub = await activeSubscription(billing).catch(() => null);
@@ -67,7 +64,7 @@ export const loader = async ({ request }) => {
     const res0 = await backendFetch(session.shop, "/my-store/plan");
     const trial = res0.ok ? res0.data.trial : null;
     if (pick === "free") { await cancelAll(billing).catch(() => 0); await syncBackend(session.shop, null, "picked_free"); }
-    else return requestPlan(billing, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial);
+    else confirmationUrl = await confirmationUrlFor(admin, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial).catch(() => null);
   }
   const res = await backendFetch(session.shop, "/my-store/plan");
   return json({
@@ -77,11 +74,12 @@ export const loader = async ({ request }) => {
     billed: url.searchParams.get("billed") || null,
     wanted: url.searchParams.get("wanted") || null,
     billingTest: billingIsTest(),
+    confirmationUrl,
   });
 };
 
 export const action = async ({ request }) => {
-  const { session, billing } = await authenticate.admin(request);
+  const { session, billing, admin } = await authenticate.admin(request);
   const form = await request.formData();
   const type = String(form.get("actionType") || "select_plan");
   if (type === "dismiss_prompt") {
@@ -100,19 +98,22 @@ export const action = async ({ request }) => {
   }
   const res0 = await backendFetch(session.shop, "/my-store/plan");
   try {
-    return await requestPlan(billing, session.shop, plan, interval, res0.ok ? res0.data.trial : null);
+    const confirmationUrl = await confirmationUrlFor(admin, session.shop, plan, interval, res0.ok ? res0.data.trial : null);
+    return json({ ok: true, confirmationUrl, plan });
   } catch (e) {
-    if (e instanceof Response) throw e;
     return json({ ok: false, message: `Shopify could not start the subscription: ${e.message}` });
   }
 };
 
 export default function PlanPage() {
-  const { data, error, dashboardPlanUrl, billed, wanted, billingTest } = useLoaderData();
+  const { data, error, dashboardPlanUrl, billed, wanted, billingTest, confirmationUrl } = useLoaderData();
   const result = useActionData();
+  // Shopify's approval screen must open at the top level (we are inside the admin iframe).
+  const goTo = result?.confirmationUrl || confirmationUrl;
+  useEffect(() => { if (goTo) window.open(goTo, "_top"); }, [goTo]);
   const submit = useSubmit();
   const navigation = useNavigation();
-  const busyPlan = navigation.state !== "idle" ? navigation.formData?.get("plan") : null;
+  const busyPlan = navigation.state !== "idle" ? navigation.formData?.get("plan") : (goTo ? result?.plan || null : null);
   const [yearly, setYearly] = useState(data?.billing?.interval === "yearly");
 
   const usage = result?.entitlements?.usage || data?.usage;
@@ -147,6 +148,7 @@ export default function PlanPage() {
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
+            {goTo && <Banner tone="info" title="Opening Shopify's approval screen…"><p>If nothing happens, <a href={goTo} target="_top" rel="noreferrer">open it here</a>.</p></Banner>}
             {billed && <Banner tone="success" title={`${plan?.name || billed} plan is active`}><p>Shopify approved the subscription. It is on your Shopify bill from now; every feature of the plan is live.</p></Banner>}
             {!billed && wanted && <Banner tone="warning" title="The subscription was not approved"><p>Shopify did not confirm the {wanted} plan, so nothing changed. Try again whenever you like.</p></Banner>}
             {billingTest && <Banner tone="info"><p>Billing is in <b>test mode</b>: Shopify shows the approval screen but does not charge. Set SHOPIFY_BILLING_LIVE=1 on the app to charge for real.</p></Banner>}

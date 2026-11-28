@@ -28,6 +28,31 @@ export async function syncBackend(shop, sub, reason) {
   return backendFetch(shop, "/my-store/billing-sync", { method: "POST", body });
 }
 
+// Creates the subscription ourselves and hands back Shopify's confirmation URL.
+// (billing.request() answers fetch submissions with a 401 + App Bridge header
+// that Remix treats as an error, so the approval screen never opened.)
+const CREATE = `#graphql
+  mutation SmartPushSubscribe($name: String!, $returnUrl: URL!, $test: Boolean, $trialDays: Int, $lineItems: [AppSubscriptionLineItemInput!]!) {
+    appSubscriptionCreate(name: $name, returnUrl: $returnUrl, test: $test, trialDays: $trialDays, replacementBehavior: APPLY_IMMEDIATELY, lineItems: $lineItems) {
+      confirmationUrl
+      appSubscription { id }
+      userErrors { field message }
+    }
+  }`;
+export async function createSubscription(admin, { planKey, interval, returnUrl, trialDays }) {
+  const name = billingName(planKey, interval);
+  if (!name) throw new Error("Unknown plan");
+  const b = BILLING_PLANS[name];
+  const r = await admin.graphql(CREATE, { variables: {
+    name, returnUrl, test: billingIsTest(), trialDays: trialDays || 0,
+    lineItems: [{ plan: { appRecurringPricingDetails: { price: { amount: b.amount, currencyCode: "USD" }, interval: b.interval === "yearly" ? "ANNUAL" : "EVERY_30_DAYS" } } }],
+  } });
+  const d = (await r.json())?.data?.appSubscriptionCreate || {};
+  if (d.userErrors?.length) throw new Error(d.userErrors.map((e) => e.message).join("; "));
+  if (!d.confirmationUrl) throw new Error("Shopify did not return a confirmation URL");
+  return d.confirmationUrl;
+}
+
 // Cancels every active SmartPush subscription (used when the merchant picks Free).
 export async function cancelAll(billing) {
   const r = await billing.check({ plans: ALL_BILLING_NAMES, isTest: billingIsTest() });
