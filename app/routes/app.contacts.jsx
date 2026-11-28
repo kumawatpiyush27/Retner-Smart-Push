@@ -66,10 +66,18 @@ export default function ContactsPage() {
       subtitle="One row per person: every device they subscribed on, plus the phone, email and orders we learned from the popup and checkouts."
       backAction={{ content: "Dashboard", url: "/app" }}
       primaryAction={{ content: "Collect phone & email", url: "/app/popups" }}
-      secondaryActions={[{ content: "Export CSV", url: `/app/contacts-export?filter=${encodeURIComponent(filter)}${q ? `&q=${encodeURIComponent(q)}` : ""}`, external: true }]}
+      secondaryActions={[data?.contacts_unlocked === false ? { content: "Export CSV · Growth", url: "/app/plan" } : { content: "Export CSV", url: `/app/contacts-export?filter=${encodeURIComponent(filter)}${q ? `&q=${encodeURIComponent(q)}` : ""}`, external: true }]}
     >
       <Layout>
         {error && <Layout.Section><Banner tone="critical">{error}</Banner></Layout.Section>}
+        {data?.contacts_unlocked === false && (
+          <Layout.Section>
+            <Banner tone="info" title="Phone numbers, emails and export are part of Growth ($29/month)">
+              <p>You can see that a contact has a phone or email; the values, CSV export and the WhatsApp filter unlock on Growth. Nothing is deleted meanwhile.</p>
+              <Box paddingBlockStart="200"><Button url="/app/plan" variant="primary">See plans</Button></Box>
+            </Banner>
+          </Layout.Section>
+        )}
         {data && (
           <Layout.Section>
             <InlineGrid columns={{ xs: 2, md: 4 }} gap="300">

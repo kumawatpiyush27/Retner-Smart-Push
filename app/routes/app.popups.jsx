@@ -44,11 +44,11 @@ export const action = async ({ request }) => {
   }
   const kind = String(form.get("kind") || "push") === "lead" ? "lead" : "push";
   let body;
-  if (type === "apply_preset") { body = { apply_preset: { kind, key: String(form.get("preset") || "") } }; if (kind === "lead") body.lead = { enabled: true }; }
+  if (type === "apply_preset") { body = { apply_preset: { kind, key: String(form.get("preset") || "") } }; if (kind === "lead") body.lead = { enabled: String(form.get("lead_unlocked") || "") !== "0" }; }
   else { let settings = {}; try { settings = JSON.parse(String(form.get("settings") || "{}")); } catch { settings = {}; } body = { [kind]: settings }; }
   const r = await backendFetch(session.shop, "/my-store/popup", { method: "POST", body });
   if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not save." });
-  return json({ ok: true, push: r.data.push, lead: r.data.lead, kind, message: type === "apply_preset" ? `Design applied${kind === "lead" ? " and the lead popup is on" : ""}. Live on your storefront within 5 minutes.` : "Saved. Shoppers see the change within 5 minutes." });
+  return json({ ok: true, push: r.data.push, lead: r.data.lead, kind, message: type === "apply_preset" ? (kind === "lead" && body.lead && !body.lead.enabled ? "Design saved. The lead popup goes live once you are on Growth or above." : `Design applied${kind === "lead" ? " and the lead popup is on" : ""}. Live on your storefront within 5 minutes.`) : "Saved. Shoppers see the change within 5 minutes." });
 };
 
 const KINDS = [{ id: "push", content: "Subscribe popup" }, { id: "lead", content: "Lead popup" }];
@@ -71,7 +71,8 @@ export default function PopupsPage() {
   useEffect(() => { if (result?.uploadedUrl) { const k = result.kind || "push"; setAll((v) => ({ ...v, [k]: { ...v[k], logo_url: result.uploadedUrl } })); setDirty(true); } }, [result]);
 
   const set = (k, v) => { setAll((cur) => ({ ...cur, [kind]: { ...cur[kind], [k]: v } })); setDirty(true); };
-  const applyPreset = (key) => submit({ actionType: "apply_preset", kind, preset: key }, { method: "POST" });
+  const leadLocked = kind === "lead" && data?.lead_popup_unlocked === false;
+  const applyPreset = (key) => submit({ actionType: "apply_preset", kind, preset: key, lead_unlocked: leadLocked ? "0" : "1" }, { method: "POST" });
   const save = () => submit({ actionType: "save", kind, settings: JSON.stringify(s) }, { method: "POST" });
   const uploadLogo = (file) => { const d = new FormData(); d.append("actionType", "upload_logo"); d.append("kind", kind); d.append("file", file); submit(d, { method: "POST", encType: "multipart/form-data" }); };
   const presets = data?.presets?.[kind] || [];
@@ -154,7 +155,14 @@ export default function PopupsPage() {
               <Card>
                 <BlockStack gap="400">
                   <Text variant="headingMd" as="h2">{kind === "lead" ? "Lead popup" : "Subscribe popup"}</Text>
-                  <Checkbox label={kind === "lead" ? "Show the lead popup" : "Show the subscribe popup"} checked={!!s.enabled} onChange={(v) => set("enabled", v)} />
+                  {kind === "lead" && data?.lead_popup_unlocked === false ? (
+                    <Banner tone="info" title="The lead popup is part of Growth ($29/month)">
+                      <p>Design it here and preview every layout. It goes live on your storefront, and the phone numbers and emails it collects land in Contacts, once you are on Growth or above.</p>
+                      <Box paddingBlockStart="200"><Button url="/app/plan" variant="primary">See plans</Button></Box>
+                    </Banner>
+                  ) : (
+                    <Checkbox label={kind === "lead" ? "Show the lead popup" : "Show the subscribe popup"} checked={!!s.enabled} onChange={(v) => set("enabled", v)} />
+                  )}
                   {kind === "lead" && (
                     <>
                       <Divider /><Text variant="headingSm" as="h3">When</Text>
