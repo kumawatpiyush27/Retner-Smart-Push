@@ -20,7 +20,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate, billingIsTest } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
-import { activeSubscription, cancelAll, createSubscription, syncBackend } from "../billing.server";
+import { activeSubscription, cancelAll, createSubscription, isManagedPricingError, managedPricingUrl, syncBackend } from "../billing.server";
 import PlanPrompts, { REVIEW_URL_FALLBACK, trialText } from "../components/PlanPrompts";
 
 function usd(value) {
@@ -38,10 +38,16 @@ function dateShort(iso) {
 async function confirmationUrlFor(admin, shop, planKey, interval, trial) {
   // Still on the free trial: the paid plan starts charging when the trial would have ended.
   const trialDays = trial?.active && trial.days_left > 0 ? Math.min(30, Number(trial.days_left)) : 0;
-  return createSubscription(admin, {
-    planKey, interval, trialDays,
-    returnUrl: `https://admin.shopify.com/store/${shop.split(".")[0]}/apps/${process.env.SHOPIFY_API_KEY}/app/plan?billing=return&plan=${encodeURIComponent(planKey)}`,
-  });
+  try {
+    return await createSubscription(admin, {
+      planKey, interval, trialDays,
+      returnUrl: `https://admin.shopify.com/store/${shop.split(".")[0]}/apps/${process.env.SHOPIFY_API_KEY}/app/plan?billing=return&plan=${encodeURIComponent(planKey)}`,
+    });
+  } catch (e) {
+    // App enrolled in Shopify App Pricing: the merchant chooses on Shopify's pricing page instead.
+    if (isManagedPricingError(e)) return managedPricingUrl(shop);
+    throw e;
+  }
 }
 
 export const loader = async ({ request }) => {
@@ -50,7 +56,7 @@ export const loader = async ({ request }) => {
   let confirmationUrl = null;
   // Back from Shopify's approval screen: read the subscription and store it on the backend.
   if (url.searchParams.get("billing") === "return") {
-    const sub = await activeSubscription(billing).catch((e) => { console.error("billing.check failed:", e.message); return null; });
+    const sub = await activeSubscription(admin).catch((e) => { console.error("activeSubscriptions failed:", e.message); return null; });
     const planKey = url.searchParams.get("plan") || "";
     if (sub) await syncBackend(session.shop, sub, "approved");
     const q = new URLSearchParams({ billed: sub ? sub.plan : "", wanted: planKey });
@@ -63,8 +69,16 @@ export const loader = async ({ request }) => {
   if (pick) {
     const res0 = await backendFetch(session.shop, "/my-store/plan");
     const trial = res0.ok ? res0.data.trial : null;
-    if (pick === "free") { await cancelAll(billing).catch(() => 0); await syncBackend(session.shop, null, "picked_free"); }
+    if (pick === "free") {
+      try { await cancelAll(billing); await syncBackend(session.shop, null, "picked_free"); }
+      catch (e) { if (isManagedPricingError(e)) confirmationUrl = managedPricingUrl(session.shop); }
+    }
     else confirmationUrl = await confirmationUrlFor(admin, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial).catch(() => null);
+  }
+  // Managed pricing has no return hop we control, so read the subscription on every visit.
+  if (!pick) {
+    const sub = await activeSubscription(admin).catch(() => undefined);
+    if (sub !== undefined) await syncBackend(session.shop, sub, "visit").catch(() => null);
   }
   const res = await backendFetch(session.shop, "/my-store/plan");
   return json({
@@ -91,7 +105,11 @@ export const action = async ({ request }) => {
   const plan = String(form.get("plan") || "");
   const interval = String(form.get("interval") || "monthly") === "yearly" ? "yearly" : "monthly";
   if (plan === "free") {
-    try { await cancelAll(billing); } catch (e) { return json({ ok: false, message: `Could not cancel the subscription on Shopify: ${e.message}` }); }
+    try { await cancelAll(billing); }
+    catch (e) {
+      if (isManagedPricingError(e)) return json({ ok: true, confirmationUrl: managedPricingUrl(session.shop), plan: "free" });
+      return json({ ok: false, message: `Could not cancel the subscription on Shopify: ${e.message}` });
+    }
     const res = await syncBackend(session.shop, null, "picked_free");
     if (!res.ok || !res.data.success) return json({ ok: false, message: res.data.error || "Could not change your plan. Please try again." });
     return json({ ok: true, message: "You are on the Free plan. Your subscribers, campaigns and automations are all kept.", plan: res.data.plan, entitlements: res.data.entitlements });
@@ -108,6 +126,8 @@ export const action = async ({ request }) => {
 export default function PlanPage() {
   const { data, error, dashboardPlanUrl, billed, wanted, billingTest, confirmationUrl } = useLoaderData();
   const result = useActionData();
+  // Since the subscription is read back on every visit (not only on ?billing=return),
+  // a plan picked on Shopify's own pricing page is picked up too.
   // Shopify's approval screen must open at the top level (we are inside the admin iframe).
   const goTo = result?.confirmationUrl || confirmationUrl;
   const submit = useSubmit();

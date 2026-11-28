@@ -11,20 +11,68 @@ export function billingName(planKey, interval) {
   return BILLING_PLANS[name] ? name : null;
 }
 
-// The active subscription (if any) as the backend wants it.
-export async function activeSubscription(billing) {
-  const r = await billing.check({ plans: ALL_BILLING_NAMES, isTest: billingIsTest() });
-  const sub = (r.appSubscriptions || []).find((x) => BILLING_PLANS[x.name]) || null;
-  if (!sub) return null;
-  const b = BILLING_PLANS[sub.name];
-  return { subscription_id: sub.id, name: sub.name, plan: b.plan_key, interval: b.interval, status: "ACTIVE", current_period_end: sub.currentPeriodEnd || null, test: !!sub.test };
+// Two ways a shop can be billed:
+//  1. Billing API: we create the subscription (names starter / growth_yearly …).
+//  2. Shopify App Pricing (managed pricing, set up in the Dev Dashboard): the
+//     merchant picks a plan on Shopify's own pricing page and the subscription
+//     is named after that plan ("Starter", "Growth yearly" …). Shopify refuses
+//     Billing API calls in that mode, so we fall back to sending the merchant
+//     to that page.
+const APP_HANDLE = process.env.SHOPIFY_APP_HANDLE || "retner-smartpush-live";
+export function managedPricingUrl(shop) {
+  return `https://admin.shopify.com/store/${shop.split(".")[0]}/charges/${APP_HANDLE}/pricing_plans`;
+}
+export function isManagedPricingError(e) {
+  return /App Pricing/i.test(String(e && e.message || e));
+}
+
+// Map any subscription (ours or a managed-pricing plan) to a backend plan key + interval.
+export function classify(sub) {
+  const known = BILLING_PLANS[sub.name];
+  const li = (sub.lineItems || [])[0];
+  const pd = li?.plan?.pricingDetails || {};
+  const amount = Number(pd.price?.amount || 0);
+  const name = String(sub.name || "").toLowerCase();
+  const interval = known ? known.interval : (pd.interval === "ANNUAL" || /year|annual/.test(name)) ? "yearly" : "monthly";
+  let plan = known ? known.plan_key : null;
+  if (!plan) {
+    if (/growth|pro|unlimited|scale/.test(name)) plan = "growth";
+    else if (/starter/.test(name)) plan = "starter";
+    else if (amount >= (interval === "yearly" ? 590 : 59)) plan = "growth";
+    else if (amount > 0) plan = "starter";
+  }
+  return plan ? { plan, interval } : null;
+}
+
+const ACTIVE_QUERY = `#graphql
+  { currentAppInstallation { activeSubscriptions { id name status test currentPeriodEnd
+      lineItems { plan { pricingDetails { ... on AppRecurringPricing { price { amount currencyCode } interval } } } } } } }`;
+
+// The active paid subscription (if any) as the backend wants it. `admin` is the
+// Admin GraphQL client; falls back to billing.check when only that is given.
+export async function activeSubscription(adminOrBilling) {
+  let subs = [];
+  if (adminOrBilling && typeof adminOrBilling.graphql === "function") {
+    const r = await adminOrBilling.graphql(ACTIVE_QUERY);
+    subs = (await r.json())?.data?.currentAppInstallation?.activeSubscriptions || [];
+  } else {
+    const r = await adminOrBilling.check({ plans: ALL_BILLING_NAMES, isTest: billingIsTest() });
+    subs = r.appSubscriptions || [];
+  }
+  for (const sub of subs) {
+    if (String(sub.status || "ACTIVE").toUpperCase() !== "ACTIVE") continue;
+    const c = classify(sub);
+    if (!c) continue;
+    return { subscription_id: sub.id, name: sub.name, plan: c.plan, interval: c.interval, status: "ACTIVE", current_period_end: sub.currentPeriodEnd || null, test: !!sub.test };
+  }
+  return null;
 }
 
 // Tell the backend what Shopify says. `sub` null = no active subscription → Free.
 export async function syncBackend(shop, sub, reason) {
   const body = sub
     ? { status: "ACTIVE", plan: sub.plan, interval: sub.interval, subscription_id: sub.subscription_id, current_period_end: sub.current_period_end, test: sub.test, reason }
-    : { status: "NONE", reason };
+    : { status: "NONE", reason, force: reason === "picked_free" || reason === "uninstalled" };
   return backendFetch(shop, "/my-store/billing-sync", { method: "POST", body });
 }
 

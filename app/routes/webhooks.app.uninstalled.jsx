@@ -14,7 +14,7 @@ export const action = async ({ request }) => {
   // idempotent, so repeated deliveries of this webhook are harmless.
   await db.session.deleteMany({ where: { shop } });
   // Shopify ends the subscription on uninstall; the backend drops the plan to Free.
-  try { await backendFetch(shop, "/my-store/billing-sync", { method: "POST", body: { status: "NONE", reason: "uninstalled" } }); }
+  try { await backendFetch(shop, "/my-store/billing-sync", { method: "POST", body: { status: "NONE", reason: "uninstalled", force: true } }); }
   catch (e) { console.error("billing-sync failed:", e.message); }
 
   return new Response();
