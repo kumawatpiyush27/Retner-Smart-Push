@@ -26,8 +26,16 @@ export const loader = async ({ request }) => {
     let popup = row.popup_settings;
     if (typeof popup === "string") { try { popup = JSON.parse(popup); } catch { popup = null; } }
     // The popup design chosen in the app (null = use the theme editor settings).
+    // v2 rows ({push, lead}) are also flattened so storefronts still running the
+    // single-popup embed keep showing the chosen subscribe design.
+    let out = popup || null;
+    if (popup && popup.v === 2 && popup.push) {
+      const lead = popup.lead || {};
+      out = Object.assign({}, popup.push, { v: 2, push: popup.push, lead: popup.lead || null,
+        collect: lead.enabled ? lead.collect : "none", collect_required: !!lead.required, consent_text: lead.consent_text || "", country: lead.country || "IN", reward_code: lead.reward_code || "" });
+    }
     return json(
-      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup: popup || null, store_logo: row.logo_url || "" },
+      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup: out, store_logo: row.logo_url || "" },
       { headers: { "Cache-Control": "public, max-age=300" } }
     );
   } catch (e) {
