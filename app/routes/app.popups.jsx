@@ -209,7 +209,8 @@ export default function PopupsPage() {
                       <TextField label="Success button" value={s.success_button || ""} onChange={(v) => set("success_button", v)} maxLength={24} autoComplete="off" />
                     </>
                   )}
-                  <Checkbox label='Show "Powered by Retner.ai"' checked={!!s.show_brand} onChange={(v) => set("show_brand", v)} />
+                  <Checkbox label='Show "Powered by Retner.ai"' checked={data?.can_remove_branding ? !!s.show_brand : true} disabled={!data?.can_remove_branding} onChange={(v) => set("show_brand", v)} helpText={data?.can_remove_branding ? undefined : "Removing the Retner line is part of Starter ($9) and above."} />
+                  {!data?.can_remove_branding && <Button url="/app/plan" variant="plain">See plans</Button>}
                   <Button variant="primary" onClick={save} loading={busyType === "save"} disabled={!dirty} fullWidth>Save changes</Button>
                 </BlockStack>
               </Card>

@@ -12,7 +12,7 @@ export const loader = async ({ request }) => {
     let rows;
     try {
       [rows] = await Promise.all([
-        prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, popup_settings, logo_url FROM stores WHERE store_id = $1`, proxy.storeId),
+        prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, popup_settings, logo_url, plan_key, trial_ends_at FROM stores WHERE store_id = $1`, proxy.storeId),
         recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)),
       ]);
     } catch (e) {
@@ -29,6 +29,14 @@ export const loader = async ({ request }) => {
     // v2 rows ({push, lead}) are also flattened so storefronts still running the
     // single-popup embed keep showing the chosen subscribe design.
     let out = popup || null;
+    // "Powered by Retner" stays on the Free plan (and after the trial) whatever was saved.
+    const PAID = ["starter", "growth", "pro", "scale", "unlimited"];
+    const onTrial = row.trial_ends_at && new Date(row.trial_ends_at).getTime() > Date.now();
+    const brandLocked = !PAID.includes(String(row.plan_key || "")) && !onTrial;
+    if (brandLocked && popup) {
+      if (popup.v === 2 && popup.push) { popup.push.show_brand = true; if (popup.lead) popup.lead.show_brand = true; }
+      else popup.show_brand = true;
+    }
     if (popup && popup.v === 2 && popup.push) {
       const lead = popup.lead || {};
       out = Object.assign({}, popup.push, { v: 2, push: popup.push, lead: popup.lead || null,

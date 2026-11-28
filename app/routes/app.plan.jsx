@@ -165,7 +165,7 @@ export default function PlanPage() {
             <BlockStack gap="300">
               <Text variant="headingMd" as="h2">Choose a plan</Text>
               <Text tone="subdued">Your choice applies right away. Paid plans are billed after we confirm with you by email; nothing is charged automatically.</Text>
-              <InlineGrid columns={{ xs: 1, md: 3 }} gap="400">
+              <InlineGrid columns={{ xs: 1, md: 3, lg: 5 }} gap="300">
                 {plans.map((p, i) => {
                   const isCurrent = p.key === plan?.key && !plan?.custom_limit;
                   const isSelected = isCurrent && plan?.selected;
@@ -175,9 +175,10 @@ export default function PlanPage() {
                       <BlockStack gap="300">
                         <InlineStack align="space-between" blockAlign="center">
                           <Text variant="headingMd" as="h3">{p.name}</Text>
-                          {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : p.key === "unlimited" && onTrial ? <Badge tone="attention">Your trial plan</Badge> : null}
+                          {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : null}
                         </InlineStack>
-                        <Text variant="headingXl" as="p">{p.price ? usd(p.price) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / month</Text> : null}</Text>
+                        <Text variant="headingXl" as="p">{p.price === null ? "Custom" : p.price ? usd(p.price) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / month</Text> : null}</Text>
+                        {p.price ? <Text tone="subdued" variant="bodySm">or {usd(p.price * (data?.annual_months || 10))} / year (2 months free)</Text> : null}
                         <Box background="bg-surface-secondary" padding="200" borderRadius="200">
                           <Text fontWeight="semibold">{p.limit === null ? "Unlimited impressions" : `${num(p.limit)} impressions / month`}</Text>
                         </Box>
@@ -187,6 +188,8 @@ export default function PlanPage() {
                         </List>
                         {isSelected ? (
                           <Button disabled fullWidth>Selected</Button>
+                        ) : p.price === null ? (
+                          <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Scale plan")}`} external>Contact us</Button>
                         ) : (
                           <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => selectPlan(p)}>
                             Select {p.name}
@@ -206,7 +209,7 @@ export default function PlanPage() {
             <Card>
               <InlineStack align="space-between" blockAlign="center" gap="300">
                 <BlockStack gap="100">
-                  <Text variant="headingMd" as="h3">Need a custom allowance, or an annual deal?</Text>
+                  <Text variant="headingMd" as="h3">Need Scale, a custom allowance, or yearly billing?</Text>
                   <Text tone="subdued">Write to us and we will set it up for your store.</Text>
                 </BlockStack>
                 <Button url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush custom plan")}`} external>
