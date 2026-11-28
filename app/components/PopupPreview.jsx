@@ -74,16 +74,37 @@ export function onAccent(hex) {
   return lum > 0.6 ? "#111827" : "#ffffff";
 }
 
-export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
+export function PopupMarkup({ s, kind = "push", storeName = "Your store", storeLogo = "" }) {
   const logo = s.logo_url || storeLogo || LOGO_FALLBACK;
   const style = { "--rp-accent": s.accent, "--rp-bg": s.bg, "--rp-text": s.text, "--rp-radius": `${s.radius}px`, "--rp-on-accent": onAccent(s.accent) };
   const cls = `rp rp-${s.layout}${s.position === "left" ? " rp-left" : ""}`;
+  const header = kind === "lead" ? "none" : s.header;
+  if (kind === "lead") {
+    const cc = { IN: "+91", US: "+1", GB: "+44", AE: "+971", SG: "+65", AU: "+61" }[s.country || "IN"] || "+91";
+    return (
+      <>
+        {(s.layout === "center" || s.layout === "sheet") && <div className="rp-shade" />}
+        <div className={cls} style={style} role="dialog">
+          {s.layout === "sheet" && s.ribbon_text ? <div className="rp-ribbon">{s.ribbon_text}</div> : null}
+          <div className="rp-head rp-none"><img className="rp-logo" src={logo} alt="" /><span className="rp-store">{storeName}</span><span className="rp-x">✕</span></div>
+          <div className="rp-body">
+            <p className="rp-title"><span>{s.title}</span></p>
+            {s.message ? <p className="rp-msg">{s.message}</p> : null}
+            <div className="rp-field">{s.collect === "email" ? "✉️ " : s.collect === "either" ? "📱 " : `${cc} `}<small>{s.collect === "email" ? "you@email.com" : s.collect === "either" ? "Phone number or email" : "98765 43210"}</small></div>
+            {s.consent_text ? <div className="rp-fine">{s.consent_text}</div> : null}
+            <div className="rp-actions"><span className="rp-allow">{s.button_text}</span><span className="rp-later">{s.skip_text}</span></div>
+            {s.show_brand ? <div className="rp-brand">Powered by Retner.ai</div> : null}
+          </div>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {(s.layout === "center" || s.layout === "sheet") && <div className="rp-shade" />}
       <div className={cls} style={style} role="dialog">
         {s.layout === "sheet" && s.ribbon_text ? <div className="rp-ribbon">{s.ribbon_text}</div> : null}
-        <div className={`rp-head rp-${s.header}`}>
+        <div className={`rp-head rp-${header}`}>
           <img className="rp-logo" src={logo} alt="" />
           <span className="rp-store">{storeName}</span>
           <span className="rp-x">✕</span>
@@ -92,12 +113,11 @@ export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
           <p className="rp-title">{s.show_bell ? <span className="rp-bell">🔔</span> : null}<span>{s.title}</span></p>
           {s.message ? <p className="rp-msg">{s.message}</p> : null}
           {s.badge_text ? <div className="rp-badge"><span>🎁</span>{s.badge_text}</div> : null}
-          {s.collect && s.collect !== "none" ? <div className="rp-field">{s.collect === "email" ? "✉️ " : s.collect === "either" ? "📱 " : "🇮🇳 +91 "}<small>{s.collect === "email" ? "you@email.com" : s.collect === "either" ? "Phone or email" : "98765 43210"}</small></div> : null}
           <div className="rp-actions">
             <span className="rp-allow">{s.show_bell ? "🔔 " : ""}{s.allow_text}</span>
             <span className="rp-later">{s.later_text}</span>
           </div>
-          {(s.collect && s.collect !== "none" ? s.consent_text : s.fine_print) ? <div className="rp-fine">{s.collect && s.collect !== "none" ? s.consent_text : s.fine_print}</div> : null}
+          {s.fine_print ? <div className="rp-fine">{s.fine_print}</div> : null}
           {s.show_brand ? <div className="rp-brand">Powered by Retner.ai</div> : null}
         </div>
       </div>
@@ -112,7 +132,7 @@ const MOBILE_CSS = `
 .rp-scope.rp-mobile .rp-sheet .rp-body { padding-bottom: 26px; }
 `;
 
-export default function PopupPreview({ settings, storeName, storeLogo, url = "yourstore.com", height = 300, mobile = false }) {
+export default function PopupPreview({ settings, kind = "push", storeName, storeLogo, url = "yourstore.com", height = 300, mobile = false }) {
   const css = useMemo(() => popupCss(".rp-scope") + MOBILE_CSS, []);
   const frame = mobile
     ? { width: 300, margin: "0 auto", borderRadius: 28, border: "8px solid #111827" }
@@ -133,7 +153,7 @@ export default function PopupPreview({ settings, storeName, storeLogo, url = "yo
             {[0, 1, 2, 3].map((i) => <div key={i} style={{ height: mobile ? 120 : 90, background: "#e5e7eb", borderRadius: 10 }} />)}
           </div>
         </div>
-        <PopupMarkup s={settings} storeName={storeName} storeLogo={storeLogo} />
+        <PopupMarkup s={settings} kind={kind} storeName={storeName} storeLogo={storeLogo} />
       </div>
     </div>
   );

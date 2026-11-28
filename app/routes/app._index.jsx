@@ -128,7 +128,7 @@ export const loader = async ({ request }) => {
         storeEmail: d.store_email || shop.contactEmail || shop.email || "",
         directPromptEnabled: !!d.direct_prompt_enabled,
         library: mediaRes.ok && mediaRes.data.success ? mediaRes.data.images : [],
-        popup: popupRes.ok && popupRes.data.success ? popupRes.data.settings : null,
+        popup: popupRes.ok && popupRes.data.success ? (popupRes.data.push || popupRes.data.settings || null) : null,
         popupSaved: !!(popupRes.ok && popupRes.data.success && popupRes.data.saved),
       };
     } catch (e) { console.log("Wizard load error", e); wizard = { storeName: shop.name || "", logoUrl: savedLogo || "", storeEmail: shop.contactEmail || shop.email || "", directPromptEnabled: false, library: [], popup: null, popupSaved: false }; }
