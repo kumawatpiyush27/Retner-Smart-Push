@@ -24,6 +24,7 @@ export default function App() {
         </Link>
         <Link to="/app/additional">Automations</Link>
         <Link to="/app/segments">Segments</Link>
+        <Link to="/app/contacts">Contacts</Link>
         <Link to="/app/popups">Popups</Link>
         <Link to="/app/plan">Plan</Link>
         <Link to="/app/settings">Settings</Link>
