@@ -136,7 +136,7 @@ export default function PopupsPage() {
               <Card>
                 <BlockStack gap="400">
                   <Text variant="headingMd" as="h2">Make it yours</Text>
-                  <Select label="Layout" options={[{ label: "Corner card", value: "corner" }, { label: "Centered", value: "center" }, { label: "Top bar", value: "topbar" }]} value={s.layout} onChange={(v) => set("layout", v)} />
+                  <Select label="Layout" options={[{ label: "Corner card", value: "corner" }, { label: "Centered", value: "center" }, { label: "Top bar", value: "topbar" }, { label: "Offer sheet (full-screen on phones)", value: "sheet" }]} value={s.layout} onChange={(v) => set("layout", v)} />
                   {s.layout === "corner" && <Select label="Corner" options={[{ label: "Bottom right", value: "right" }, { label: "Bottom left", value: "left" }]} value={s.position} onChange={(v) => set("position", v)} />}
                   <InlineGrid columns={3} gap="200">
                     {[["Brand colour", "accent"], ["Background", "bg"], ["Text", "text"]].map(([label, key]) => (
@@ -149,7 +149,7 @@ export default function PopupsPage() {
                       </BlockStack>
                     ))}
                   </InlineGrid>
-                  {s.layout !== "topbar" && <Select label="Header" options={[{ label: "Brand colour band", value: "band" }, { label: "Gradient band", value: "gradient" }, { label: "No band", value: "none" }]} value={s.header} onChange={(v) => set("header", v)} />}
+                  {s.layout !== "topbar" && s.layout !== "sheet" && <Select label="Header" options={[{ label: "Brand colour band", value: "band" }, { label: "Gradient band", value: "gradient" }, { label: "No band", value: "none" }]} value={s.header} onChange={(v) => set("header", v)} />}
                   <RangeSlider label={`Corner roundness · ${s.radius}px`} min={0} max={32} value={s.radius} onChange={(v) => set("radius", v)} />
                   <Divider />
                   <TextField label="Title" value={s.title} onChange={(v) => set("title", v)} maxLength={60} showCharacterCount autoComplete="off" />
@@ -159,6 +159,17 @@ export default function PopupsPage() {
                     <TextField label="Later button" value={s.later_text} onChange={(v) => set("later_text", v)} maxLength={20} autoComplete="off" />
                   </InlineGrid>
                   <TextField label="Offer badge (optional)" value={s.badge_text} onChange={(v) => set("badge_text", v)} maxLength={60} autoComplete="off" helpText="Leave empty to hide the badge." />
+                  {(s.layout === "sheet" || s.layout === "center") && (
+                    <>
+                      {s.layout === "sheet" && <TextField label="Top ribbon (optional)" value={s.ribbon_text} onChange={(v) => set("ribbon_text", v)} maxLength={40} autoComplete="off" placeholder="Get up to 60% off" />}
+                      <TextField label="Fine print under the button (optional)" value={s.fine_print} onChange={(v) => set("fine_print", v)} maxLength={90} autoComplete="off" placeholder="Keep me posted about sales and offers" />
+                      <Divider />
+                      <Text variant="headingSm" as="h3">After they allow</Text>
+                      <TextField label="Success title" value={s.success_title} onChange={(v) => set("success_title", v)} maxLength={50} autoComplete="off" />
+                      <TextField label="Success message (put the code here)" value={s.success_message} onChange={(v) => set("success_message", v)} maxLength={120} autoComplete="off" />
+                      <TextField label="Success button" value={s.success_button} onChange={(v) => set("success_button", v)} maxLength={24} autoComplete="off" />
+                    </>
+                  )}
                   <ImagePicker label="Logo in the popup" value={s.logo_url} onChange={(v) => set("logo_url", v)} library={library} onUpload={uploadLogo} uploading={busyType === "upload_logo"} hint="Empty = your store logo from Settings" />
                   <Divider />
                   <RangeSlider label={`Show after · ${s.delay}s on the page`} min={0} max={60} value={s.delay} onChange={(v) => set("delay", v)} />

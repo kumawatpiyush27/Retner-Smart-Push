@@ -44,6 +44,21 @@ ${scope} .rp-topbar .rp-badge, ${scope} .rp-topbar .rp-brand { display: none; }
 ${scope} .rp-topbar .rp-actions { margin: 0; }
 ${scope} .rp-topbar .rp-allow { padding: 8px 14px; flex: none; }
 ${scope} .rp-topbar .rp-later { padding: 8px 10px; }
+${scope} .rp.rp-sheet { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 380px; text-align: center; }
+${scope} .rp-sheet .rp-ribbon { background: #111827; color: #fff; font-size: 12px; font-weight: 600; text-align: center; padding: 7px 12px; letter-spacing: .2px; }
+${scope} .rp-sheet .rp-head { justify-content: center; padding: 22px 16px 6px; background: transparent; color: var(--rp-text); position: relative; }
+${scope} .rp-sheet .rp-head .rp-x { position: absolute; top: 10px; right: 10px; }
+${scope} .rp-sheet .rp-logo { width: 96px; height: 56px; border-radius: 0; object-fit: contain; background: transparent; }
+${scope} .rp-sheet .rp-store { display: none; }
+${scope} .rp-sheet .rp-body { padding: 8px 22px 18px; }
+${scope} .rp-sheet .rp-title { justify-content: center; font-size: 20px; font-weight: 600; }
+${scope} .rp-sheet .rp-msg { font-size: 13.5px; }
+${scope} .rp-sheet .rp-actions { flex-direction: column; margin-top: 16px; }
+${scope} .rp-sheet .rp-allow { padding: 15px 16px; font-size: 15px; border-radius: 12px; }
+${scope} .rp-sheet .rp-later { border: 0; opacity: .55; padding: 6px; }
+${scope} .rp-fine { display: none; font-size: 11.5px; opacity: .7; margin-top: 10px; }
+${scope} .rp-sheet .rp-fine, ${scope} .rp-center .rp-fine { display: block; }
+${scope} .rp-fine::before { content: "☑ "; }
 `;
 }
 
@@ -62,8 +77,9 @@ export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
   const cls = `rp rp-${s.layout}${s.position === "left" ? " rp-left" : ""}`;
   return (
     <>
-      {s.layout === "center" && <div className="rp-shade" />}
+      {(s.layout === "center" || s.layout === "sheet") && <div className="rp-shade" />}
       <div className={cls} style={style} role="dialog">
+        {s.layout === "sheet" && s.ribbon_text ? <div className="rp-ribbon">{s.ribbon_text}</div> : null}
         <div className={`rp-head rp-${s.header}`}>
           <img className="rp-logo" src={logo} alt="" />
           <span className="rp-store">{storeName}</span>
@@ -77,6 +93,7 @@ export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
             <span className="rp-allow">{s.show_bell ? "🔔 " : ""}{s.allow_text}</span>
             <span className="rp-later">{s.later_text}</span>
           </div>
+          {s.fine_print ? <div className="rp-fine">{s.fine_print}</div> : null}
           {s.show_brand ? <div className="rp-brand">Powered by Retner.ai</div> : null}
         </div>
       </div>
@@ -85,13 +102,19 @@ export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
 }
 
 // Browser-window preview with a faint storefront behind the popup.
+const MOBILE_CSS = `
+.rp-scope.rp-mobile .rp, .rp-scope.rp-mobile .rp.rp-corner, .rp-scope.rp-mobile .rp.rp-center, .rp-scope.rp-mobile .rp.rp-sheet { left: 0; right: 0; bottom: 0; top: auto; transform: none; width: auto; max-width: none; border-radius: var(--rp-radius) var(--rp-radius) 0 0; }
+.rp-scope.rp-mobile .rp.rp-topbar { top: 0; bottom: auto; border-radius: 0; }
+.rp-scope.rp-mobile .rp-sheet .rp-body { padding-bottom: 26px; }
+`;
+
 export default function PopupPreview({ settings, storeName, storeLogo, url = "yourstore.com", height = 300, mobile = false }) {
-  const css = useMemo(() => popupCss(".rp-scope"), []);
+  const css = useMemo(() => popupCss(".rp-scope") + MOBILE_CSS, []);
   const frame = mobile
     ? { width: 300, margin: "0 auto", borderRadius: 28, border: "8px solid #111827" }
     : { borderRadius: 14, border: "1px solid #e5e7eb" };
   return (
-    <div className="rp-scope" style={{ ...frame, overflow: "hidden", background: "#fff", boxShadow: "0 8px 30px rgba(17,24,39,.08)" }}>
+    <div className={"rp-scope" + (mobile ? " rp-mobile" : "")} style={{ ...frame, overflow: "hidden", background: "#fff", boxShadow: "0 8px 30px rgba(17,24,39,.08)" }}>
       <style>{css}</style>
       {!mobile && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", background: "#f3f4f6", borderBottom: "1px solid #e5e7eb" }}>
