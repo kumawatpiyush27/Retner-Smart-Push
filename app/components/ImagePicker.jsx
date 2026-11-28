@@ -32,13 +32,13 @@ export default function ImagePicker({ label = "Image", value, onChange, library 
     <BlockStack gap="200">
       <Text as="p" fontWeight="medium">{label}</Text>
       <InlineStack gap="400" blockAlign="start" wrap={false}>
-        <Thumbnail source={value || PLACEHOLDER} alt="" size="large" />
+        <Thumbnail source={value || PLACEHOLDER} alt="" size="medium" />
         <Box width="100%" minWidth="240px">
           <BlockStack gap="200">
             <ButtonGroup variant="segmented">
               <Button pressed={mode === "upload"} onClick={() => setMode("upload")}>Upload</Button>
-              <Button pressed={mode === "link"} onClick={() => setMode("link")}>Image link</Button>
-              <Button pressed={mode === "library"} onClick={() => setMode("library")}>Choose from library</Button>
+              <Button pressed={mode === "link"} onClick={() => setMode("link")}>Link</Button>
+              <Button pressed={mode === "library"} onClick={() => setMode("library")}>Library</Button>
             </ButtonGroup>
             {mode === "upload" && (
               <DropZone accept="image/jpeg,image/png,image/webp" type="image" allowMultiple={false} onDrop={handleDrop} disabled={uploading}>

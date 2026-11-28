@@ -150,7 +150,7 @@ export default function PopupsPage() {
 
         {s && (
           <Layout.Section>
-            <InlineGrid columns={{ xs: 1, lg: ["oneThird", "twoThirds"] }} gap="400" alignItems="start">
+            <InlineGrid columns={{ xs: 1, lg: ["oneHalf", "oneHalf"] }} gap="400" alignItems="start">
               <Card>
                 <BlockStack gap="400">
                   <Text variant="headingMd" as="h2">{kind === "lead" ? "Lead popup" : "Subscribe popup"}</Text>
@@ -213,16 +213,18 @@ export default function PopupsPage() {
                   <Button variant="primary" onClick={save} loading={busyType === "save"} disabled={!dirty} fullWidth>Save changes</Button>
                 </BlockStack>
               </Card>
+              <div style={{ position: "sticky", top: 16 }}>
               <Card>
                 <BlockStack gap="300">
                   <InlineStack align="space-between" blockAlign="center">
                     <Text variant="headingMd" as="h2">Live preview</Text>
                     <ButtonGroup variant="segmented"><Button pressed={!mobile} onClick={() => setMobile(false)}>Desktop</Button><Button pressed={mobile} onClick={() => setMobile(true)}>Phone</Button></ButtonGroup>
                   </InlineStack>
-                  <PopupPreview settings={s} kind={kind} storeName={storeName} storeLogo={data?.store_logo} url={shopDomain.replace(".myshopify.com", ".com")} height={360} mobile={mobile} />
+                  <PopupPreview settings={s} kind={kind} storeName={storeName} storeLogo={data?.store_logo} url={shopDomain.replace(".myshopify.com", ".com")} height={kind === "lead" && s.layout === "sheet" ? 440 : 360} mobile={mobile} />
                   <Text tone="subdued" variant="bodySm">{kind === "lead" ? "Shown after the subscribe step. On phones it opens as a sheet from the bottom; the number is saved before anything else happens." : "On phones every layout opens as a sheet from the bottom. Allow opens the browser's own permission prompt."}</Text>
                 </BlockStack>
               </Card>
+              </div>
             </InlineGrid>
           </Layout.Section>
         )}
