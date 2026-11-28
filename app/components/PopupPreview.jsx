@@ -31,6 +31,9 @@ ${scope} .rp-bell { font-size: 24px; display: inline-block; animation: rpBell 2s
 @keyframes rpBell { 0%,100% { transform: rotate(0) } 10% { transform: rotate(14deg) } 20% { transform: rotate(-12deg) } 30% { transform: rotate(10deg) } 40% { transform: rotate(-8deg) } 50% { transform: rotate(6deg) } 60% { transform: rotate(0) } }
 ${scope} .rp-msg { font-size: 13px; margin: 6px 0 0; opacity: .78; line-height: 1.5; }
 ${scope} .rp-badge { display: inline-flex; align-items: center; gap: 6px; background: linear-gradient(135deg, #fff3cd, #ffe08a); border: 1px solid #f0c040; border-radius: 8px; padding: 7px 12px; margin: 12px 0 0; font-size: 12px; font-weight: 700; color: #7c5200; }
+${scope} .rp-field { display: flex; align-items: center; gap: 6px; margin-top: 14px; border: 1px solid rgba(127,127,127,.35); border-radius: 10px; padding: 10px 12px; font-size: 14px; background: rgba(255,255,255,.6); color: inherit; text-align: left; }
+${scope} .rp-field small { opacity: .6; }
+${scope} .rp-topbar .rp-field { display: none; }
 ${scope} .rp-actions { display: flex; gap: 8px; margin-top: 14px; }
 ${scope} .rp-center .rp-actions { flex-direction: column; }
 ${scope} .rp-allow { background: var(--rp-accent); color: var(--rp-on-accent); border: 0; padding: 11px 16px; border-radius: calc(var(--rp-radius) * .6 + 4px); font-weight: 700; font-size: 13px; flex: 1; text-align: center; }
@@ -89,11 +92,12 @@ export function PopupMarkup({ s, storeName = "Your store", storeLogo = "" }) {
           <p className="rp-title">{s.show_bell ? <span className="rp-bell">🔔</span> : null}<span>{s.title}</span></p>
           {s.message ? <p className="rp-msg">{s.message}</p> : null}
           {s.badge_text ? <div className="rp-badge"><span>🎁</span>{s.badge_text}</div> : null}
+          {s.collect && s.collect !== "none" ? <div className="rp-field">{s.collect === "email" ? "✉️ " : s.collect === "either" ? "📱 " : "🇮🇳 +91 "}<small>{s.collect === "email" ? "you@email.com" : s.collect === "either" ? "Phone or email" : "98765 43210"}</small></div> : null}
           <div className="rp-actions">
             <span className="rp-allow">{s.show_bell ? "🔔 " : ""}{s.allow_text}</span>
             <span className="rp-later">{s.later_text}</span>
           </div>
-          {s.fine_print ? <div className="rp-fine">{s.fine_print}</div> : null}
+          {(s.collect && s.collect !== "none" ? s.consent_text : s.fine_print) ? <div className="rp-fine">{s.collect && s.collect !== "none" ? s.consent_text : s.fine_print}</div> : null}
           {s.show_brand ? <div className="rp-brand">Powered by Retner.ai</div> : null}
         </div>
       </div>

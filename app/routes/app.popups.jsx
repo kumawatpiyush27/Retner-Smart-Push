@@ -158,6 +158,21 @@ export default function PopupsPage() {
                     <TextField label="Allow button" value={s.allow_text} onChange={(v) => set("allow_text", v)} maxLength={30} autoComplete="off" />
                     <TextField label="Later button" value={s.later_text} onChange={(v) => set("later_text", v)} maxLength={20} autoComplete="off" />
                   </InlineGrid>
+                  <Divider />
+                  <Text variant="headingSm" as="h3">Collect phone &amp; email</Text>
+                  <Text tone="subdued" variant="bodySm">Ask for a contact before the browser prompt. The lead is saved even when notifications are blocked and shows in the dashboard's Contacts tab.</Text>
+                  <Select label="Ask for" options={[{ label: "Nothing (push only)", value: "none" }, { label: "Phone number", value: "phone" }, { label: "Email", value: "email" }, { label: "Phone or email", value: "either" }]} value={s.collect || "none"} onChange={(v) => set("collect", v)} />
+                  {s.collect && s.collect !== "none" && (
+                    <>
+                      <Checkbox label="Required before continuing" checked={!!s.collect_required} onChange={(v) => set("collect_required", v)} />
+                      <TextField label="Consent text" value={s.consent_text || ""} onChange={(v) => set("consent_text", v)} maxLength={120} autoComplete="off" />
+                      <InlineGrid columns={2} gap="200">
+                        <Select label="Default country" options={[{ label: "India (+91)", value: "IN" }, { label: "United States (+1)", value: "US" }, { label: "United Kingdom (+44)", value: "GB" }, { label: "UAE (+971)", value: "AE" }, { label: "Singapore (+65)", value: "SG" }, { label: "Australia (+61)", value: "AU" }]} value={s.country || "IN"} onChange={(v) => set("country", v)} />
+                        <TextField label="Reward code shown after" value={s.reward_code || ""} onChange={(v) => set("reward_code", v)} maxLength={40} autoComplete="off" placeholder="WELCOME5" />
+                      </InlineGrid>
+                    </>
+                  )}
+                  <Divider />
                   <TextField label="Offer badge (optional)" value={s.badge_text} onChange={(v) => set("badge_text", v)} maxLength={60} autoComplete="off" helpText="Leave empty to hide the badge." />
                   {(s.layout === "sheet" || s.layout === "center") && (
                     <>

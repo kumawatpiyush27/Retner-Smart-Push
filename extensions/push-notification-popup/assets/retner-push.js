@@ -355,12 +355,26 @@
         });
     }
 
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    // A logged-in shopper on a subscribed device: tell the backend once a day
+    // so all of this person's devices join one contact.
+    function identifyCustomer() {
+        var cid = readCustomerId();
+        if (!cid) return;
+        var key = 'retnerIdentified:' + cid, today = new Date().toISOString().slice(0, 10);
+        try { if (localStorage.getItem(key) === today) return; } catch (e) {}
+        getEndpoint().then(function (endpoint) {
+            if (!endpoint) return;
+            return post('/identify', { endpoint: endpoint, customerId: cid }).then(function () { try { localStorage.setItem(key, today); } catch (e) {} });
+        });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { start(); identifyCustomer(); });
+    else { start(); identifyCustomer(); }
 
     window.PushNotifications = {
         subscribe: subscribeToPushNotifications,
         isSubscribed: isSubscribed,
+        endpoint: getEndpoint,
         linkCart: function () { return syncCart(true); }
     };
 })();

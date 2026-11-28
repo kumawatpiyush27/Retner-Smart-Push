@@ -71,7 +71,19 @@
   #retnerPushRoot .rp-fine { display: none; font-size: 11.5px; opacity: .7; margin-top: 10px; }
   #retnerPushRoot .rp-sheet .rp-fine.rp-on, #retnerPushRoot .rp-center .rp-fine.rp-on { display: block; }
   #retnerPushRoot .rp-fine::before { content: "☑ "; }
+  #retnerPushRoot .rp-field { display: none; align-items: center; gap: 6px; margin-top: 14px; border: 1px solid rgba(127,127,127,.35); border-radius: 10px; padding: 0 0 0 12px; font-size: 14px; background: rgba(255,255,255,.6); color: inherit; text-align: left; overflow: hidden; }
+  #retnerPushRoot .rp-field.rp-on { display: flex; }
+  #retnerPushRoot .rp-field .rp-cc { font-weight: 600; opacity: .8; white-space: nowrap; }
+  #retnerPushRoot .rp-field input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 15px; padding: 11px 10px; outline: none; }
+  #retnerPushRoot .rp-field input::placeholder { opacity: .5; }
+  #retnerPushRoot .rp-field.rp-err { border-color: #dc2626; }
+  #retnerPushRoot .rp-fieldmsg { display: none; font-size: 11.5px; color: #dc2626; margin-top: 6px; text-align: left; }
+  #retnerPushRoot .rp-consent { display: none; align-items: flex-start; gap: 8px; font-size: 11.5px; opacity: .8; margin-top: 10px; text-align: left; cursor: pointer; }
+  #retnerPushRoot .rp-consent.rp-on { display: flex; }
+  #retnerPushRoot .rp-consent input { margin: 2px 0 0; }
+  #retnerPushRoot .rp-topbar .rp-field, #retnerPushRoot .rp-topbar .rp-consent { display: none !important; }
   #retnerPushRoot .rp-success { display: none; padding: 26px 22px 22px; text-align: center; }
+  #retnerPushRoot .rp-code { display: inline-block; margin: 0 0 16px; padding: 10px 18px; border: 1px dashed rgba(127,127,127,.5); border-radius: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 18px; font-weight: 700; letter-spacing: 1px; }
   #retnerPushRoot .rp-success .rp-success-title { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
   #retnerPushRoot .rp-success .rp-success-msg { font-size: 14px; opacity: .85; margin: 0 0 18px; }
   #retnerPushRoot .rp-hidden { display: none !important; }
@@ -107,6 +119,9 @@
       <p class="rp-title"><span class="rp-bell" id="retnerBell">🔔</span><span id="retnerPopupTitle">{{ block.settings.title }}</span></p>
       <p class="rp-msg" id="retnerPopupMsg">{{ block.settings.message }}</p>
       <div class="rp-badge{% if block.settings.offer_text == blank %} rp-hidden{% endif %}" id="retnerPopupBadge"><span>🎁</span><span id="retnerPopupBadgeText">{{ block.settings.offer_text }}</span></div>
+      <div class="rp-field" id="retnerLeadField"><span class="rp-cc" id="retnerLeadCc">+91</span><input id="retnerLeadInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="98765 43210" aria-label="Phone number"></div>
+      <div class="rp-fieldmsg" id="retnerLeadMsg"></div>
+      <label class="rp-consent" id="retnerConsent"><input type="checkbox" id="retnerConsentBox" checked><span id="retnerConsentText">Keep me posted about sales and offers</span></label>
       <div class="rp-actions">
         <button class="rp-allow" id="retnerAllowBtn" onclick="handleRetnerAllow()"><span id="retnerAllowBell">🔔 </span><span id="retnerAllowText">{{ block.settings.btn_text }}</span></button>
         <button class="rp-later" id="retnerLaterBtn" onclick="handleRetnerClose()">Later</button>
@@ -117,6 +132,7 @@
     <div class="rp-success" id="retnerSuccessBody">
       <p class="rp-success-title" id="retnerSuccessTitle">You're in! 🎉</p>
       <p class="rp-success-msg" id="retnerSuccessMsg">Watch for our next offer on this device.</p>
+      <div class="rp-code rp-hidden" id="retnerSuccessCode"></div>
       <button class="rp-allow" style="width:100%;" id="retnerSuccessBtn" onclick="window.__retnerHidePopup && window.__retnerHidePopup()">Continue</button>
     </div>
     <div class="rp-ios" id="retnerIosGuide">
@@ -150,8 +166,10 @@
       title: {{ block.settings.title | json }}, message: {{ block.settings.message | json }}, allow_text: {{ block.settings.btn_text | json }}, later_text: 'Later',
       badge_text: {{ block.settings.offer_text | json }}, show_bell: true, show_brand: true,
       delay: {{ block.settings.delay | default: 5 }}, later_days: 1, logo_url: {{ block.settings.logo_url | json }},
-      ribbon_text: '', fine_print: '', success_title: '', success_message: '', success_button: 'Continue'
+      ribbon_text: '', fine_print: '', success_title: '', success_message: '', success_button: 'Continue',
+      collect: 'none', collect_required: true, consent_text: 'Keep me posted about sales and offers', country: 'IN', reward_code: ''
     };
+    var CC = { IN: '+91', US: '+1', GB: '+44', AE: '+971', SG: '+65', AU: '+61', CA: '+1', DE: '+49', FR: '+33' };
     var bypassTheme = {{ block.settings.bypass_custom_popup | json }};
 
     function onAccent(hex) {
@@ -178,10 +196,48 @@
       $('retnerPopupFine').textContent = d.fine_print || ''; $('retnerPopupFine').classList.toggle('rp-on', !!d.fine_print);
       $('retnerSuccessTitle').textContent = d.success_title || "You're in! 🎉"; $('retnerSuccessMsg').textContent = d.success_message || '';
       $('retnerSuccessBtn').textContent = d.success_button || 'Continue';
+      var collect = d.collect && d.collect !== 'none' ? d.collect : null;
+      var field = $('retnerLeadField'), inp = $('retnerLeadInput');
+      field.classList.toggle('rp-on', !!collect); $('retnerConsent').classList.toggle('rp-on', !!collect);
+      if (collect) {
+        var cc = CC[(d.country || 'IN').toUpperCase()] || '+91';
+        $('retnerLeadCc').textContent = collect === 'email' ? '✉️' : cc; $('retnerLeadCc').style.display = collect === 'either' ? 'none' : '';
+        inp.type = collect === 'email' ? 'email' : (collect === 'either' ? 'text' : 'tel'); inp.inputMode = collect === 'phone' ? 'tel' : (collect === 'email' ? 'email' : 'text');
+        inp.placeholder = collect === 'email' ? 'you@email.com' : (collect === 'either' ? 'Phone number or email' : '98765 43210');
+        $('retnerConsentText').textContent = d.consent_text || 'Keep me posted about sales and offers';
+        $('retnerPopupFine').classList.remove('rp-on');
+      }
+      $('retnerSuccessCode').textContent = d.reward_code || ''; $('retnerSuccessCode').classList.toggle('rp-hidden', !d.reward_code);
     }
+    // Lead capture: validates the field, posts it through the app proxy, returns true when the flow may continue.
+    window.__retnerCaptureLead = async function () {
+      var collect = design.collect && design.collect !== 'none' ? design.collect : null;
+      if (!collect) return true;
+      var inp = $('retnerLeadInput'), field = $('retnerLeadField'), msg = $('retnerLeadMsg');
+      var raw = (inp.value || '').trim(), isEmail = /@/.test(raw);
+      var digits = raw.replace(/\D/g, '');
+      var okPhone = (collect === 'phone' || collect === 'either') && !isEmail && digits.length >= 8 && digits.length <= 15;
+      var okEmail = (collect === 'email' || collect === 'either') && isEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw);
+      if (!okPhone && !okEmail) {
+        if (!raw && !design.collect_required) return true;
+        field.classList.add('rp-err'); msg.style.display = 'block';
+        msg.textContent = collect === 'email' ? 'Please enter a valid email.' : (collect === 'phone' ? 'Please enter a valid phone number.' : 'Please enter a phone number or email.');
+        inp.focus(); return false;
+      }
+      field.classList.remove('rp-err'); msg.style.display = 'none';
+      var body = { consent: !!$('retnerConsentBox').checked, consent_text: $('retnerConsentText').textContent, country: design.country || 'IN', page: location.pathname.slice(0, 200) };
+      if (okPhone) body.phone = (raw.indexOf('+') === 0 ? raw : raw); else body.email = raw;
+      try { var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta; if (m && m.page && m.page.customerId) body.customer_id = String(m.page.customerId); } catch (e) {}
+      try { if (window.PushNotifications && window.PushNotifications.endpoint) body.endpoint = await window.PushNotifications.endpoint(); } catch (e) {}
+      try {
+        await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin', keepalive: true });
+        localStorage.setItem('retnerLeadSaved', Date.now().toString());
+      } catch (e) { /* the lead is retried on the next subscribe */ }
+      return true;
+    };
     // Sheet and centered designs show a success screen (with the code) instead of a toast.
     window.__retnerShowSuccess = function () {
-      if ((design.layout === 'sheet' || design.layout === 'center') && design.success_title) {
+      if (((design.layout === 'sheet' || design.layout === 'center') && design.success_title) || design.reward_code) {
         $('retnerDefaultBody').style.display = 'none'; $('retnerIosGuide').style.display = 'none';
         $('retnerSuccessBody').style.display = 'block';
         var p = $('retnerPushPopup'); p.classList.add('active'); $('retnerPushShade').classList.add('active');
@@ -261,12 +317,14 @@
   }
   async function handleRetnerAllow() {
     var btn = document.getElementById('retnerAllowBtn');
+    if (window.__retnerCaptureLead) { btn.disabled = true; var ok = await window.__retnerCaptureLead(); if (!ok) { btn.disabled = false; return; } }
     if (btn) { btn.textContent = '⏳ Subscribing…'; btn.disabled = true; }
     if (window.__retnerHidePopup) window.__retnerHidePopup();
-    if (window.PushNotifications) {
-      var result = await window.PushNotifications.subscribe();
-      if (result && result.success) { if (!(window.__retnerShowSuccess && window.__retnerShowSuccess())) retnerToast(); }
-    }
+    var subscribed = false;
+    if (window.PushNotifications) { var result = await window.PushNotifications.subscribe(); subscribed = !!(result && result.success); }
+    // A saved lead gets the success screen (and the code) even when notifications were blocked.
+    var leadSaved = !!localStorage.getItem('retnerLeadSaved');
+    if (subscribed || leadSaved) { if (!(window.__retnerShowSuccess && window.__retnerShowSuccess())) { if (subscribed) retnerToast(); } }
   }
   function handleRetnerClose() {
     if (window.__retnerHidePopup) window.__retnerHidePopup();
