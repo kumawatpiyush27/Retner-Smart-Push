@@ -72,8 +72,8 @@ export default function ContactsPage() {
         {error && <Layout.Section><Banner tone="critical">{error}</Banner></Layout.Section>}
         {data?.contacts_unlocked === false && (
           <Layout.Section>
-            <Banner tone="info" title="Phone numbers, emails and export are part of Growth ($59/month)">
-              <p>You can see that a contact has a phone or email; the values, CSV export and the WhatsApp filter unlock on Growth. Nothing is deleted meanwhile.</p>
+            <Banner tone="info" title="Phone numbers, emails and export are part of Growth ($29/month)">
+              <p>You can see that a contact has a phone or email; the values, CSV export and the WhatsApp filter unlock on Growth and above. Nothing is deleted meanwhile.</p>
               <Box paddingBlockStart="200"><Button url="/app/plan" variant="primary">See plans</Button></Box>
             </Banner>
           </Layout.Section>

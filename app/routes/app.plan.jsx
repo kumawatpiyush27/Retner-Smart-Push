@@ -247,7 +247,7 @@ export default function PlanPage() {
                   <Button pressed={yearly} onClick={() => setYearly(true)}>Yearly · 2 months free</Button>
                 </ButtonGroup>
               </InlineStack>
-              <InlineGrid columns={{ xs: 1, md: 2, lg: 4 }} gap="300">
+              <InlineGrid columns={{ xs: 1, md: 3, lg: 5 }} gap="300">
                 {plans.map((p, i) => {
                   const isCurrent = p.key === plan?.key && !plan?.custom_limit;
                   const isSelected = isCurrent && plan?.selected && (!p.price || !billing?.interval || billing.interval === (yearly ? "yearly" : "monthly"));
@@ -259,8 +259,8 @@ export default function PlanPage() {
                           <Text variant="headingMd" as="h3">{p.name}</Text>
                           {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : null}
                         </InlineStack>
-                        <Text variant="headingXl" as="p">{p.price === null ? "Custom" : p.price ? (yearly ? usd(p.price * (data?.annual_months || 10)) : usd(p.price)) : "Free"}{p.price ? <Text as="span" tone="subdued" variant="bodySm"> / {yearly ? "year" : "month"}</Text> : null}</Text>
-                        {p.price ? <Text tone="subdued" variant="bodySm">{yearly ? `${usd(p.price)} / month billed yearly · 2 months free` : `or ${usd(p.price * (data?.annual_months || 10))} / year (2 months free)`}</Text> : null}
+                        <Text variant="headingXl" as="p">{p.price === null ? (p.from ? `From ${usd(p.from)}` : "Custom") : p.price ? (yearly ? usd(p.price * (data?.annual_months || 10)) : usd(p.price)) : "Free"}{p.price || p.from ? <Text as="span" tone="subdued" variant="bodySm"> / {yearly && p.price ? "year" : "month"}</Text> : null}</Text>
+                        {p.price ? <Text tone="subdued" variant="bodySm">{yearly ? `${usd(p.price)} / month billed yearly · 2 months free` : `or ${usd(p.price * (data?.annual_months || 10))} / year (2 months free)`}</Text> : p.from ? <Text tone="subdued" variant="bodySm">Priced for your volume · invoice billing</Text> : null}
                         <Box background="bg-surface-secondary" padding="200" borderRadius="200">
                           <Text fontWeight="semibold">{p.limit === null ? "Unlimited impressions" : `${num(p.limit)} impressions / month`}</Text>
                         </Box>
@@ -271,7 +271,7 @@ export default function PlanPage() {
                         {isSelected ? (
                           <Button disabled fullWidth>{p.price ? "Current plan" : "Selected"}</Button>
                         ) : p.price === null ? (
-                          <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Custom plan")}`} external>Contact us</Button>
+                          <Button fullWidth url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Scale plan")}`} external>Contact us</Button>
                         ) : (
                           <Button variant={upgrade ? "primary" : "secondary"} fullWidth loading={busyPlan === p.key} onClick={() => selectPlan(p)}>
                             {p.price ? (isCurrent ? `Switch to ${yearly ? "yearly" : "monthly"}` : `Choose ${p.name}`) : "Move to Free"}
@@ -291,10 +291,10 @@ export default function PlanPage() {
             <Card>
               <InlineStack align="space-between" blockAlign="center" gap="300">
                 <BlockStack gap="100">
-                  <Text variant="headingMd" as="h3">Need more than 50,000 impressions a month?</Text>
+                  <Text variant="headingMd" as="h3">Need more than 250,000 impressions a month, or a custom allowance?</Text>
                   <Text tone="subdued">Write to us and we will set it up for your store.</Text>
                 </BlockStack>
-                <Button url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush custom plan")}`} external>
+                <Button url={`mailto:${data.contact_email}?subject=${encodeURIComponent("SmartPush Scale plan")}`} external>
                   Contact us
                 </Button>
               </InlineStack>

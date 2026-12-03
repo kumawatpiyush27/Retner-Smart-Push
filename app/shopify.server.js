@@ -13,7 +13,7 @@ import prisma from "./db.server";
 // ones in backend/plans.js (keep both in step). Yearly = 10 months.
 // Subscriptions are created in test mode until SHOPIFY_BILLING_LIVE=1 is set
 // on Vercel, so nobody is charged real money by accident while we test.
-const PRICES = { starter: 15, growth: 59 };
+const PRICES = { starter: 9, growth: 29, pro: 79 };
 const YEARLY_MONTHS = 10;
 export const BILLING_PLANS = {};
 for (const [key, amount] of Object.entries(PRICES)) {

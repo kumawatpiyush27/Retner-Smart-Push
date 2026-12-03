@@ -36,9 +36,11 @@ export function classify(sub) {
   const interval = known ? known.interval : (pd.interval === "ANNUAL" || /year|annual/.test(name)) ? "yearly" : "monthly";
   let plan = known ? known.plan_key : null;
   if (!plan) {
-    if (/growth|pro|unlimited|scale/.test(name)) plan = "growth";
+    if (/pro|unlimited|scale/.test(name)) plan = "pro";
+    else if (/growth/.test(name)) plan = "growth";
     else if (/starter/.test(name)) plan = "starter";
-    else if (amount >= (interval === "yearly" ? 590 : 59)) plan = "growth";
+    else if (amount >= (interval === "yearly" ? 790 : 79)) plan = "pro";
+    else if (amount >= (interval === "yearly" ? 290 : 29)) plan = "growth";
     else if (amount > 0) plan = "starter";
   }
   return plan ? { plan, interval } : null;
