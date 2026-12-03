@@ -1,5 +1,5 @@
 import { json, redirect } from "@remix-run/node";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useActionData, useLoaderData, useNavigate, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page,
@@ -12,7 +12,6 @@ import {
   Box,
   Badge,
   Button,
-  ButtonGroup,
   Banner,
   ProgressBar,
   List,
@@ -140,7 +139,8 @@ export default function PlanPage() {
     if (confirmationUrl) navigate("/app/plan", { replace: true });
   }, [goTo, confirmationUrl, navigate]);
   const busyPlan = navigation.state !== "idle" ? navigation.formData?.get("plan") : (goTo ? result?.plan || null : null);
-  const [yearly, setYearly] = useState(data?.billing?.interval === "yearly");
+  // Monthly only: no yearly plans exist in Shopify App Pricing.
+  const yearly = false;
 
   const usage = result?.entitlements?.usage || data?.usage;
   const plan = result?.plan || data?.plan;
@@ -242,10 +242,6 @@ export default function PlanPage() {
                   <Text variant="headingMd" as="h2">Choose a plan</Text>
                   <Text tone="subdued">Paid plans are approved and billed through Shopify; the plan is live the moment you approve.{onTrial ? " Pick one during the trial and the charge starts only when the trial ends." : ""}</Text>
                 </BlockStack>
-                <ButtonGroup variant="segmented">
-                  <Button pressed={!yearly} onClick={() => setYearly(false)}>Monthly</Button>
-                  <Button pressed={yearly} onClick={() => setYearly(true)}>Yearly · 2 months free</Button>
-                </ButtonGroup>
               </InlineStack>
               <InlineGrid columns={{ xs: 1, md: 2, lg: 4 }} gap="300">
                 {plans.map((p, i) => {
@@ -260,7 +256,7 @@ export default function PlanPage() {
                           {isSelected ? <Badge tone="success">Your plan</Badge> : isCurrent ? <Badge>{onTrial ? "After the trial" : "Current"}</Badge> : p.key === "growth" && curIdx < 1 ? <Badge tone="info">Most popular</Badge> : null}
                         </InlineStack>
                         <Text variant="headingXl" as="p">{p.price === null ? (p.from ? `From ${usd(p.from)}` : "Custom") : p.price ? (yearly ? usd(p.price * (data?.annual_months || 10)) : usd(p.price)) : "Free"}{p.price || p.from ? <Text as="span" tone="subdued" variant="bodySm"> / {yearly && p.price ? "year" : "month"}</Text> : null}</Text>
-                        {p.price ? <Text tone="subdued" variant="bodySm">{yearly ? `${usd(p.price)} / month billed yearly · 2 months free` : `or ${usd(p.price * (data?.annual_months || 10))} / year (2 months free)`}</Text> : p.from ? <Text tone="subdued" variant="bodySm">Priced for your volume · invoice billing</Text> : null}
+                        {p.from ? <Text tone="subdued" variant="bodySm">Priced for your volume · invoice billing</Text> : null}
                         <Box background="bg-surface-secondary" padding="200" borderRadius="200">
                           <Text fontWeight="semibold">{p.limit === null ? "Unlimited impressions" : `${num(p.limit)} impressions / month`}</Text>
                         </Box>
