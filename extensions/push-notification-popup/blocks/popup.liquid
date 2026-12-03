@@ -185,6 +185,7 @@
   (function() {
     var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     var isStandalone = window.navigator.standalone === true;
+    var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && window.matchMedia('(max-width: 767px)').matches);
     var isThemeEditor = window.location.search.includes('preview_theme_id') || window.self !== window.top;
     var $ = function (id) { return document.getElementById(id); };
     var CC = { IN: '+91', US: '+1', GB: '+44', AE: '+971', SG: '+65', AU: '+61', CA: '+1', DE: '+49', FR: '+33' };
@@ -272,6 +273,8 @@
         pushResolve = resolve;
         if (!push.enabled && !bypassTheme) return pushEnded();
         if (isThemeEditor) { setTimeout(showPush, push.delay * 1000); return; }
+        // "Hide on mobile phones": skip the subscribe popup; the lead popup still follows its own trigger.
+        if (push.hide_mobile && isMobile) return pushEnded();
         if (sessionStorage.getItem('retnerPopupShown')) return pushEnded();
         if (isIOS && !isStandalone) {
           if (!LS.get('retnerIosGuideShown')) {

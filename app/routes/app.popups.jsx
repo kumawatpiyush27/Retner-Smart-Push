@@ -207,6 +207,7 @@ export default function PopupsPage() {
                       <RangeSlider label={`Show after · ${s.delay}s on the page`} min={0} max={60} value={s.delay} onChange={(v) => set("delay", v)} />
                       <RangeSlider label={`"Later" hides it for · ${s.later_days} day${s.later_days === 1 ? "" : "s"}`} min={0} max={30} value={s.later_days} onChange={(v) => set("later_days", v)} />
                       <Checkbox label="Animated bell" checked={!!s.show_bell} onChange={(v) => set("show_bell", v)} />
+                      <Checkbox label="Hide on mobile phones" checked={!!s.hide_mobile} onChange={(v) => set("hide_mobile", v)} helpText="Phones skip this popup; the lead popup still shows there as usual." />
                     </>
                   )}
                   {kind === "lead" && (
