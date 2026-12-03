@@ -102,7 +102,7 @@ export default function SegmentsPage() {
           <Layout.Section>
             <Banner tone="warning" title="Unlock your plan to use segments" action={{ content: "Unlock your plan", url: "/app/plan" }}>
               <p>
-                Segments are included in <b>Starter</b> ($9/month) and every plan above it{trial?.ends_at ? ` and were part of your free trial until ${new Date(trial.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}. Your counts keep updating meanwhile; upgrade to send campaigns to a segment.
+                Segments are included in <b>Growth</b> ($29/month) and every plan above it{trial?.ends_at ? ` and were part of your free trial until ${new Date(trial.ends_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : ""}. Your counts keep updating meanwhile; upgrade to send campaigns to a segment.
               </p>
             </Banner>
           </Layout.Section>
@@ -160,7 +160,7 @@ export default function SegmentsPage() {
                 <List.Item>Nothing to set up: segments are recalculated from live data every time you open this page or the campaign creator.</List.Item>
                 <List.Item>A subscriber can be in several segments at once; the same person is never sent one campaign twice.</List.Item>
                 <List.Item>"Added to cart" and "Bought recently" need Retner running on your storefront (turned on in the theme editor).</List.Item>
-                <List.Item>Segments are included in the Growth and Unlimited plans, and in your free trial. On the Free plan you can still see the counts.</List.Item>
+                <List.Item>Segments are included in Growth and every plan above it, and in your free trial. On Free and Starter you can still see the counts.</List.Item>
               </List>
               <Box>
                 <Button onClick={() => window.open(segmentsUrl, "_blank")}>Open segments in the dashboard</Button>
