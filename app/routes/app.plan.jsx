@@ -122,7 +122,7 @@ export const action = async ({ request }) => {
 };
 
 export default function PlanPage() {
-  const { data, error, dashboardPlanUrl, billed, wanted, billingTest, confirmationUrl } = useLoaderData();
+  const { data, error, dashboardPlanUrl, billed, wanted, confirmationUrl } = useLoaderData();
   const result = useActionData();
   // Since the subscription is read back on every visit (not only on ?billing=return),
   // a plan picked on Shopify's own pricing page is picked up too.
