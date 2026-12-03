@@ -17,7 +17,7 @@ import {
   List,
   Divider,
 } from "@shopify/polaris";
-import { authenticate, billingIsTest } from "../shopify.server";
+import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
 import { activeSubscription, cancelAll, createSubscription, isManagedPricingError, managedPricingUrl, syncBackend } from "../billing.server";
 import PlanPrompts, { REVIEW_URL_FALLBACK, trialText } from "../components/PlanPrompts";
@@ -86,7 +86,6 @@ export const loader = async ({ request }) => {
     dashboardPlanUrl: dashboardUrl(session.shop, "plan"),
     billed: url.searchParams.get("billed") || null,
     wanted: url.searchParams.get("wanted") || null,
-    billingTest: billingIsTest(),
     confirmationUrl,
   });
 };
@@ -177,7 +176,6 @@ export default function PlanPage() {
             {goTo && <Banner tone="info" title="Opening Shopify's approval screen…"><p>If nothing happens, <a href={goTo} target="_top" rel="noreferrer">open it here</a>.</p></Banner>}
             {billed && <Banner tone="success" title={`${plan?.name || billed} plan is active`}><p>Shopify approved the subscription. It is on your Shopify bill from now; every feature of the plan is live.</p></Banner>}
             {!billed && wanted && <Banner tone="warning" title="The subscription was not approved"><p>Shopify did not confirm the {wanted} plan, so nothing changed. Try again whenever you like.</p></Banner>}
-            {billingTest && <Banner tone="info"><p>Billing is in <b>test mode</b>: Shopify shows the approval screen but does not charge. Set SHOPIFY_BILLING_LIVE=1 on the app to charge for real.</p></Banner>}
             {trial && (
               <Banner
                 tone={onTrial ? "info" : plan?.selected ? "success" : "warning"}
