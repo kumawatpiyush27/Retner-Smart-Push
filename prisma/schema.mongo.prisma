@@ -1,0 +1,34 @@
+// MongoDB variant of schema.prisma. Selected at build time by
+// scripts/prisma-generate.mjs when DB_BACKEND=mongo (see app/db.server.js).
+// Same database the backend uses (one collection per former table, same
+// names); the Session collection keeps the Shopify session id as _id.
+// Never `db push` this schema either.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("MONGODB_URI")
+}
+
+model Session {
+  id            String    @id @map("_id")
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}

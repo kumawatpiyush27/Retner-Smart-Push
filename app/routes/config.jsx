@@ -2,11 +2,10 @@
 // The backend owns the popup design (stores.popup_settings, migrated to v3 on
 // read); it hands us a `storefront` object with only what the theme needs.
 import { json } from "@remix-run/node";
-import prisma from "../db.server";
+import { db } from "../db.server";
 import { verifyStorefront, cors, preflightAction } from "../headless.server";
 import { backendFetch } from "../backend.server";
 import { recordStorefrontHeartbeat } from "../storefront-status.server";
-import { prismaDb } from "../tracking.server";
 
 export const action = preflightAction;
 
@@ -15,9 +14,9 @@ export const loader = async ({ request }) => {
   if (!proxy) return json({ success: false }, { status: 401 });
   try {
     const [rows, popupRes] = await Promise.all([
-      prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, logo_url, store_name FROM stores WHERE store_id = $1`, proxy.storeId).catch(() => []),
+      db.query(`SELECT direct_prompt_enabled, logo_url, store_name FROM stores WHERE store_id = $1`, [proxy.storeId]).catch(() => []),
       backendFetch(proxy.shop, "/my-store/popup").catch(() => ({ ok: false, data: {} })),
-      recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)).catch(() => null),
+      recordStorefrontHeartbeat(proxy.storeId, db).catch(() => null),
     ]);
     const row = rows[0] || {};
     let popup = null;

@@ -1,21 +1,20 @@
 // Instant order detection = the Retner web pixel (checkout_completed).
 // Needs two optional scopes that the merchant grants with one click, then the
 // pixel is created on their shop with webPixelCreate.
-import prisma from "./db.server";
+import { db } from "./db.server";
 
 export const PIXEL_SCOPES = ["write_pixels", "read_customer_events"];
 
 async function saveState(storeId, value) {
-  await prisma.$executeRawUnsafe(
+  await db.run(
     `INSERT INTO push_system_state (key, value, updated_at) VALUES ($1, $2::jsonb, NOW())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-    `pixel:${storeId}`,
-    JSON.stringify(value)
+    [`pixel:${storeId}`, JSON.stringify(value)]
   );
 }
 
 export async function readState(storeId) {
-  const rows = await prisma.$queryRawUnsafe(`SELECT value, updated_at FROM push_system_state WHERE key = $1`, `pixel:${storeId}`);
+  const rows = await db.query(`SELECT value, updated_at FROM push_system_state WHERE key = $1`, [`pixel:${storeId}`]);
   return rows[0] ? { ...(rows[0].value || {}), updated_at: rows[0].updated_at } : null;
 }
 

@@ -13,7 +13,7 @@
 // `signature` param is checked by verifyAppProxy and never by key), so theme
 // stores are untouched.
 import crypto from "node:crypto";
-import prisma from "./db.server";
+import { db } from "./db.server";
 import { verifyAppProxy } from "./app-proxy.server";
 
 const KEY_RE = /^rsk_[a-f0-9]{32}$/;
@@ -24,8 +24,8 @@ const TOUCH_MS = 10 * 60 * 1000;
 let tableReady = null;
 function ensureTable() {
   if (!tableReady) {
-    tableReady = prisma
-      .$executeRawUnsafe(
+    tableReady = db
+      .run(
         `CREATE TABLE IF NOT EXISTS push_storefront_keys (
            key          TEXT PRIMARY KEY,
            store_id     TEXT NOT NULL,
@@ -38,7 +38,7 @@ function ensureTable() {
            uses         BIGINT NOT NULL DEFAULT 0
          )`
       )
-      .then(() => prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS push_storefront_keys_store ON push_storefront_keys (store_id)`))
+      .then(() => db.run(`CREATE INDEX IF NOT EXISTS push_storefront_keys_store ON push_storefront_keys (store_id)`))
       .catch((e) => {
         tableReady = null;
         throw e;
@@ -88,9 +88,9 @@ function rowOut(r) {
 
 export async function listKeys(storeId) {
   await ensureTable();
-  const rows = await prisma.$queryRawUnsafe(
+  const rows = await db.query(
     `SELECT * FROM push_storefront_keys WHERE store_id = $1 ORDER BY revoked_at NULLS FIRST, created_at DESC`,
-    storeId
+    [storeId]
   );
   return rows.map(rowOut);
 }
@@ -99,34 +99,27 @@ export async function createKey(shop, { origins, label }) {
   await ensureTable();
   const storeId = shop.split(".")[0];
   const key = `rsk_${crypto.randomBytes(16).toString("hex")}`;
-  await prisma.$executeRawUnsafe(
+  await db.run(
     `INSERT INTO push_storefront_keys (key, store_id, shop, label, origins) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    key,
-    storeId,
-    shop,
-    String(label || "").slice(0, 80) || null,
-    JSON.stringify(origins || [])
+    [key, storeId, shop, String(label || "").slice(0, 80) || null, JSON.stringify(origins || [])]
   );
   return key;
 }
 
 export async function updateOrigins(storeId, key, origins) {
   await ensureTable();
-  await prisma.$executeRawUnsafe(
+  await db.run(
     `UPDATE push_storefront_keys SET origins = $3::jsonb WHERE key = $1 AND store_id = $2`,
-    key,
-    storeId,
-    JSON.stringify(origins || [])
+    [key, storeId, JSON.stringify(origins || [])]
   );
   cache.delete(key);
 }
 
 export async function revokeKey(storeId, key) {
   await ensureTable();
-  await prisma.$executeRawUnsafe(
+  await db.run(
     `UPDATE push_storefront_keys SET revoked_at = NOW() WHERE key = $1 AND store_id = $2 AND revoked_at IS NULL`,
-    key,
-    storeId
+    [key, storeId]
   );
   cache.delete(key);
 }
@@ -139,7 +132,7 @@ async function findKey(key) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.row;
   await ensureTable();
-  const rows = await prisma.$queryRawUnsafe(`SELECT * FROM push_storefront_keys WHERE key = $1`, key);
+  const rows = await db.query(`SELECT * FROM push_storefront_keys WHERE key = $1`, [key]);
   const row = rows[0] ? rowOut(rows[0]) : null;
   cache.set(key, { row, at: Date.now() });
   return row;
@@ -149,8 +142,8 @@ function touch(key) {
   const last = touched.get(key) || 0;
   if (Date.now() - last < TOUCH_MS) return;
   touched.set(key, Date.now());
-  prisma
-    .$executeRawUnsafe(`UPDATE push_storefront_keys SET last_used_at = NOW(), uses = uses + 1 WHERE key = $1`, key)
+  db
+    .run(`UPDATE push_storefront_keys SET last_used_at = NOW(), uses = uses + 1 WHERE key = $1`, [key])
     .catch(() => {});
 }
 
@@ -212,9 +205,9 @@ export async function preflight(request) {
   let allowed = false;
   try {
     await ensureTable();
-    const rows = await prisma.$queryRawUnsafe(
+    const rows = await db.query(
       `SELECT 1 AS ok FROM push_storefront_keys WHERE revoked_at IS NULL AND origins @> $1::jsonb LIMIT 1`,
-      JSON.stringify([origin])
+      [JSON.stringify([origin])]
     );
     allowed = rows.length > 0;
   } catch (e) {

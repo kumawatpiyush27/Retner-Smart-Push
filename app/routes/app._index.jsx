@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator, useFetcher } from "@remix-run/react";
 import { json } from "@remix-run/node";
-import prisma from "../db.server";
+import { db } from "../db.server";
 import { TitleBar } from "@shopify/app-bridge-react";
 import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
@@ -10,7 +10,6 @@ import { PhoneNotification, ThemeToggleMock, BrowserFrame, BrowserPromptPreview,
 import PopupPreview from "../components/PopupPreview";
 import { syncOrderDetectionIfNeeded } from "../order-detection.server";
 import { storefrontStatus, inspectStorefront, recordStorefrontHeartbeat, themeEditorUrl } from "../storefront-status.server";
-import { prismaDb } from "../tracking.server";
 import {
   Page,
   Layout,
@@ -78,13 +77,13 @@ export const loader = async ({ request }) => {
     // shows up in notifications as {store_name}. Use the real shop name unless
     // the merchant already set their own in the dashboard.
     const shopName = typeof shop?.name === "string" ? shop.name.trim().slice(0, 200) : "";
-    const result = await prisma.$queryRaw`SELECT is_onboarded, logo_url, store_name FROM stores WHERE store_id = ${shopHandle}`;
+    const result = await db.query(`SELECT is_onboarded, logo_url, store_name FROM stores WHERE store_id = $1`, [shopHandle]);
     if (result && result.length > 0) {
       isOnboarded = result[0].is_onboarded === true;
       savedLogo = result[0].logo_url || "";
       const current = result[0].store_name;
       if (shopName && (!current || current === shopHandle)) {
-        await prisma.$executeRaw`UPDATE stores SET store_name = ${shopName} WHERE store_id = ${shopHandle}`;
+        await db.run(`UPDATE stores SET store_name = $1 WHERE store_id = $2`, [shopName, shopHandle]);
       }
     }
 
@@ -113,7 +112,7 @@ export const loader = async ({ request }) => {
   let wizard = null;
   if (!isOnboarded) {
     try {
-      await prisma.$executeRaw`INSERT INTO stores (store_id, store_name, is_onboarded) VALUES (${shopHandle}, ${shopHandle}, false) ON CONFLICT (store_id) DO NOTHING`;
+      await db.run(`INSERT INTO stores (store_id, store_name, is_onboarded) VALUES ($1, $2, false) ON CONFLICT (store_id) DO NOTHING`, [shopHandle, shopHandle]);
       const [detailsRes, mediaRes, autoRes, popupRes] = await Promise.all([
         backendFetch(session.shop, "/my-store/details"),
         backendFetch(session.shop, "/my-store/media?limit=60"),
@@ -135,7 +134,7 @@ export const loader = async ({ request }) => {
   }
   const ssoUrl = dashboardUrl(session.shop);
   const tourUrl = dashboardUrl(session.shop, "home", { tour: 1 });
-  const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: prismaDb(prisma) });
+  const storefront = await storefrontStatus(shopHandle, automationData?.health, { db: db });
   // Read the storefront page itself: the embed's markup proves it is on, no
   // visitor needed (and it explains a password page). Also prefills the logo.
   const page = await pagePromise;
@@ -145,7 +144,7 @@ export const loader = async ({ request }) => {
     storefront.known = true;
     if (!storefront.live) {
       storefront.live = true;
-      try { await recordStorefrontHeartbeat(shopHandle, prismaDb(prisma)); } catch (e) { /* status already decided */ }
+      try { await recordStorefrontHeartbeat(shopHandle, db); } catch (e) { /* status already decided */ }
     }
   } else if (page.embed === false) {
     storefront.known = true; storefront.live = false;
@@ -203,18 +202,14 @@ export const action = async ({ request }) => {
     const step = formData.get("actionType") === "save_branding" ? "branding" : "optin";
     if (!res.ok || !res.data.success) return json({ ok: false, step, message: res.data.error || "Could not save. Please try again." });
     if (body.logoUrl) {
-      try { await prisma.$executeRaw`UPDATE stores SET logo_url = ${body.logoUrl} WHERE store_id = ${shopHandle}`; } catch (e) { /* backend already saved it */ }
+      try { await db.run(`UPDATE stores SET logo_url = $1 WHERE store_id = $2`, [body.logoUrl, shopHandle]); } catch (e) { /* backend already saved it */ }
     }
     return json({ ok: true, step, saved: true });
   }
   if (formData.get("actionType") === "complete_setup") {
     const logoUrl = formData.get("logoUrl");
     try {
-      await prisma.$executeRaw`
-                INSERT INTO stores (store_id, store_name, is_onboarded, logo_url)
-                VALUES (${shopHandle}, ${shopHandle}, true, ${logoUrl})
-                ON CONFLICT (store_id) DO UPDATE SET is_onboarded = true, logo_url = ${logoUrl}
-             `;
+      await db.run(`INSERT INTO stores (store_id, store_name, is_onboarded, logo_url) VALUES ($1, $2, true, $3) ON CONFLICT (store_id) DO UPDATE SET is_onboarded = true, logo_url = $3`, [shopHandle, shopHandle, logoUrl]);
     } catch (e) {
       console.error("Failed to update onboarding", e);
     }

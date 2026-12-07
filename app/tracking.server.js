@@ -1,3 +1,4 @@
+import { db } from "./db.server";
 // Storefront events coming through the app proxy (/apps/push/track):
 //   cart          -> push_carts (abandoned cart recovery)
 //   product_view  -> push_product_views (browse abandonment)
@@ -356,10 +357,8 @@ export async function ingestPurchase(db, storeId, body) {
   return recordOrder(db, { ...ev, storeId });
 }
 
-// Prisma adapter for production.
-export function prismaDb(prisma) {
-  return {
-    query: (sql, params = []) => prisma.$queryRawUnsafe(sql, ...params),
-    run: (sql, params = []) => prisma.$executeRawUnsafe(sql, ...params),
-  };
+// The production adapter: db.server.js picks Postgres (Prisma raw SQL) or
+// MongoDB by DB_BACKEND. The argument is kept for the existing callers.
+export function prismaDb() {
+  return db;
 }

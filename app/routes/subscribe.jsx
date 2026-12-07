@@ -1,7 +1,7 @@
 // POST https://<shop>/apps/push/subscribe  (Shopify app proxy -> /subscribe)
 // Saves a shopper's push subscription and sends the welcome notification.
 import { json } from "@remix-run/node";
-import prisma from "../db.server";
+import { db } from "../db.server";
 import { verifyStorefront, cors, preflight } from "../headless.server";
 import { isValidPushEndpoint, normalizeCartToken } from "../tracking.server";
 import { appToken } from "../backend.server";
@@ -31,7 +31,7 @@ export const action = async ({ request }) => {
 
         const host = clean(data.storeDomain, 253);
         const storeDomain = host && /^[a-z0-9.-]+$/i.test(host) ? host.toLowerCase() : null;
-        const rows = await prisma.$queryRawUnsafe(
+        const rows = await db.query(
             `INSERT INTO subscriptions (endpoint, keys, store_id, store_name, store_domain, cart_token, customer_id, last_seen_at)
              VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, NOW())
              ON CONFLICT (endpoint) DO UPDATE SET
@@ -45,13 +45,15 @@ export const action = async ({ request }) => {
                status = NULL,
                expired_at = NULL
              RETURNING (xmax = 0) AS inserted`,
-            data.endpoint,
-            JSON.stringify({ p256dh: keys.p256dh, auth: keys.auth }),
-            proxy.storeId,
-            clean(data.storeName, 200),
-            storeDomain,
-            normalizeCartToken(data.cartToken),
-            clean(data.customerId, 40)
+            [
+                data.endpoint,
+                JSON.stringify({ p256dh: keys.p256dh, auth: keys.auth }),
+                proxy.storeId,
+                clean(data.storeName, 200),
+                storeDomain,
+                normalizeCartToken(data.cartToken),
+                clean(data.customerId, 40),
+            ]
         );
         const isNewSubscriber = !!(rows[0] && rows[0].inserted);
 
