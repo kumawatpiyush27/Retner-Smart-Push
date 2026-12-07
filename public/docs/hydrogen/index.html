@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Retner SmartPush on Hydrogen — files</title>
+<style>
+  body { font: 15px/1.55 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1a1a1a; max-width: 720px; margin: 48px auto; padding: 0 20px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  p { color: #555; }
+  table { border-collapse: collapse; width: 100%; margin: 18px 0; }
+  th, td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #f3f4f6; }
+  code { font: 13px ui-monospace, Menlo, monospace; background: #f1f1f1; padding: 1px 4px; border-radius: 3px; }
+  a { color: #0b57d0; }
+</style>
+</head>
+<body>
+<h1>Retner SmartPush on Hydrogen</h1>
+<p>Files to copy into your Hydrogen project. The full step-by-step guide: <a href="../retner-hydrogen-guide.pdf">retner-hydrogen-guide.pdf</a>.</p>
+<table>
+  <tr><th>File</th><th>Copy to</th><th>Required</th></tr>
+  <tr><td><a href="RetnerSmartPush.jsx" download>RetnerSmartPush.jsx</a></td><td><code>app/components/RetnerSmartPush.jsx</code></td><td>yes</td></tr>
+  <tr><td><a href="retner-sw%5B.%5Djs.jsx" download="retner-sw[.]js.jsx">retner-sw[.]js.jsx</a></td><td><code>app/routes/retner-sw[.]js.jsx</code></td><td>yes</td></tr>
+  <tr><td><a href="root.example.jsx" download>root.example.jsx</a></td><td>shows the 3 lines to add to <code>app/root.jsx</code></td><td>reference</td></tr>
+  <tr><td><a href="apps.push.withdraw.jsx" download>apps.push.withdraw.jsx</a></td><td><code>app/routes/apps.push.withdraw.jsx</code></td><td>optional</td></tr>
+  <tr><td><a href="README.md" download>README.md</a></td><td>this list as Markdown</td><td>reference</td></tr>
+</table>
+<p>Any other website (plain HTML, Next.js): add<br>
+<code>&lt;script src="https://retner-smart-push.vercel.app/retner-embed.js" data-key="rsk_…" defer&gt;&lt;/script&gt;</code><br>
+and serve <code>https://retner-smart-push.vercel.app/sw.js</code> from your own domain at <code>/retner-sw.js</code>.</p>
+</body>
+</html>
