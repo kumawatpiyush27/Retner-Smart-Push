@@ -29,6 +29,10 @@
   .diagram { font: 8.6pt/1.35 ui-monospace, Menlo, monospace; white-space: pre; background: #fff; color: #111; border: 1px solid #ddd; }
   .break { page-break-before: always; }
   .small { font-size: 9.5pt; color: #555; }
+  figure { margin: 10px 0 14px; page-break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #ddd; border-radius: 8px; display: block; }
+  figcaption { font-size: 9pt; color: #555; margin-top: 4px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 </style>
 </head>
 <body>
@@ -46,6 +50,11 @@
     <li>The three files from <code>https://retner-smart-push.vercel.app/docs/hydrogen/</code> (also printed in full below).</li>
   </ul>
 </div>
+<figure><img src="img/files-page.png" alt="Files page" style="width:70%"><figcaption>The files page: download each file from here, or copy the code from this guide.</figcaption></figure>
+
+<h2>Before you start: the merchant creates the key</h2>
+<p>In Shopify Admin the merchant opens <b>Retner SmartPush → Settings</b>, scrolls to the card below and clicks <b>Set up headless storefront</b>. On that page they create a key, enter the website address(es), and copy the key for you. The same page links to this guide and the files.</p>
+<figure><img src="img/settings-card.png" alt="Settings card in the Retner SmartPush app"><figcaption>Retner SmartPush → Settings → "Hydrogen / headless storefront"</figcaption></figure>
 
 <h2>How it works</h2>
 <pre class="diagram">Shopper's browser (your Hydrogen site, e.g. https://www.brand.com)
@@ -59,6 +68,10 @@
   ▼
 Retner app + backend ──── orders, abandoned checkouts, billing ──── Shopify Admin (app installed there)</pre>
 <p>The key is public, like any analytics id. Requests are accepted only from the website addresses the merchant allowed, and every route can only write data for that one store. Nothing is sent before the shopper interacts, except the design fetch in step 2.</p>
+<div class="two">
+  <figure><img src="img/popup-push.png" alt="Subscribe popup on a Hydrogen page"><figcaption>What shoppers see first: the subscribe popup, in the design the merchant chose in the app.</figcaption></figure>
+  <figure><img src="img/popup-lead.png" alt="Lead popup on a Hydrogen page"><figcaption>Then the lead popup (phone or email, consent, coupon), if the merchant enabled it.</figcaption></figure>
+</div>
 
 <h2><span class="step">1</span>Add the component</h2>
 <p class="file">Copy to <b>app/components/RetnerSmartPush.jsx</b></p>
