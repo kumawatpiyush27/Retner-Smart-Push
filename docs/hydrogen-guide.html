@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Retner SmartPush on Hydrogen — Developer guide</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font: 11pt/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1a1a1a; margin: 0; }
+  h1 { font-size: 24pt; margin: 0 0 4px; }
+  h2 { font-size: 15pt; margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #111; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin: 18px 0 6px; page-break-after: avoid; }
+  p { margin: 0 0 8px; }
+  .sub { color: #555; margin-bottom: 14px; }
+  .box { border: 1px solid #ddd; border-radius: 8px; padding: 10px 14px; margin: 10px 0 14px; background: #fafafa; page-break-inside: avoid; }
+  .box.warn { background: #fff8e6; border-color: #f0c36d; }
+  .box.ok { background: #eefaf2; border-color: #bfe6cc; }
+  .box b.t { display: block; margin-bottom: 4px; }
+  pre { background: #0f172a; color: #e5e7eb; padding: 10px 12px; border-radius: 8px; font: 8.6pt/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 6px 0 12px; page-break-inside: avoid; }
+  code { font: 9.5pt ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f1f1f1; padding: 1px 4px; border-radius: 3px; }
+  pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 14px; font-size: 10pt; page-break-inside: avoid; }
+  th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f3f4f6; }
+  ol, ul { margin: 0 0 10px 20px; padding: 0; }
+  li { margin-bottom: 4px; }
+  .step { display: inline-block; background: #111; color: #fff; border-radius: 999px; padding: 0 9px; font-size: 10pt; margin-right: 6px; }
+  .file { font-size: 9pt; color: #555; margin: 8px 0 2px; }
+  .diagram { font: 8.6pt/1.35 ui-monospace, Menlo, monospace; white-space: pre; background: #fff; color: #111; border: 1px solid #ddd; }
+  .break { page-break-before: always; }
+  .small { font-size: 9.5pt; color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Retner SmartPush on Hydrogen</h1>
+<p class="sub">Developer guide · version 1 · December 2026 · about 30 minutes</p>
+
+<p>This guide adds the Retner SmartPush popup (web push subscription + lead form with coupons) to a Shopify Hydrogen storefront. On an Online Store theme Shopify injects the popup automatically; a Hydrogen site has no theme, so you add one component, one route and a few Content-Security-Policy entries. Everything else (popup design, campaigns, automations, coupons, billing) is managed by the merchant inside the Retner SmartPush app and needs no code.</p>
+
+<div class="box">
+  <b class="t">You need</b>
+  <ul>
+    <li>A Hydrogen project (Remix based, Hydrogen 2023.10 or newer). The examples follow the official skeleton template.</li>
+    <li>The <b>storefront key</b> from the merchant: it looks like <code>rsk_3f9a…</code> and comes from <i>Retner SmartPush → Settings → Hydrogen / headless storefront</i>. The merchant also lists the website addresses allowed to use it (production domain, and <code>http://localhost:3000</code> while you test).</li>
+    <li>The three files from <code>https://retner-smart-push.vercel.app/docs/hydrogen/</code> (also printed in full below).</li>
+  </ul>
+</div>
+
+<h2>How it works</h2>
+<pre class="diagram">Shopper's browser (your Hydrogen site, e.g. https://www.brand.com)
+  │
+  │ 1. &lt;RetnerSmartPush/&gt; loads retner-embed.js from retner-smart-push.vercel.app
+  │ 2. embed fetches the popup design:   GET  …/config?key=rsk_…
+  │ 3. shows the subscribe popup → Allow → registers /retner-sw.js (served by YOUR site)
+  │ 4. saves the subscription:            POST …/subscribe?key=rsk_…
+  │ 5. lead popup (phone/email) → coupon: POST …/lead?key=rsk_…
+  │ 6. cart / product / customer updates: POST …/track, …/identify
+  ▼
+Retner app + backend ──── orders, abandoned checkouts, billing ──── Shopify Admin (app installed there)</pre>
+<p>The key is public, like any analytics id. Requests are accepted only from the website addresses the merchant allowed, and every route can only write data for that one store. Nothing is sent before the shopper interacts, except the design fetch in step 2.</p>
+
+<h2><span class="step">1</span>Add the component</h2>
+<p class="file">Copy to <b>app/components/RetnerSmartPush.jsx</b></p>
+<pre><code>// Retner SmartPush for Hydrogen
+import {useEffect} from 'react';
+import {useLocation} from '@remix-run/react';
+
+const EMBED_ID = 'retner-smartpush-embed';
+
+export function RetnerSmartPush({
+  storeKey,
+  cart = null,
+  customer = null,
+  product = null,
+  swPath = '/retner-sw.js',
+  base = 'https://retner-smart-push.vercel.app',
+}) {
+  const location = useLocation();
+
+  // 1. Load the embed once (client only).
+  useEffect(() => {
+    if (!storeKey || typeof document === 'undefined') return;
+    if (document.getElementById(EMBED_ID)) return;
+    const s = document.createElement('script');
+    s.id = EMBED_ID;
+    s.src = `${base.replace(/\/$/, '')}/retner-embed.js`;
+    s.async = true;
+    s.dataset.key = storeKey;
+    s.dataset.sw = swPath;
+    document.body.appendChild(s);
+  }, [storeKey, swPath, base]);
+
+  // 2. Cart changes → abandoned cart tracking.
+  useEffect(() => { whenReady((rp) => rp.setCart(cart)); }, [cart]);
+
+  // 3. Product pages → browse abandonment.
+  useEffect(() => { whenReady((rp) => rp.setProduct(product)); }, [product]);
+
+  // 4. Logged-in customer → one contact across devices.
+  useEffect(() => {
+    const id = customer &amp;&amp; typeof customer === 'object' ? customer.id : customer;
+    whenReady((rp) => rp.identify(id || null));
+  }, [customer]);
+
+  // 5. Client-side navigation → page rules of the lead popup.
+  useEffect(() => { whenReady((rp) => rp.page()); }, [location.pathname]);
+
+  return null;
+}
+
+// Runs fn as soon as the embed has loaded (it is async), at most ~10 s later.
+function whenReady(fn, tries = 50) {
+  if (typeof window === 'undefined') return;
+  const rp = window.RetnerPush;
+  if (rp &amp;&amp; rp.__loaded) { fn(rp); return; }
+  if (tries &lt;= 0) return;
+  setTimeout(() => whenReady(fn, tries - 1), 200);
+}
+
+export default RetnerSmartPush;</code></pre>
+
+<h2><span class="step">2</span>Serve the service worker from your domain</h2>
+<p>Browsers accept a push service worker only from the site's own origin. This route passes Retner's worker through at <code>/retner-sw.js</code>. It only shows notifications and opens the clicked link; it never touches your pages, cache or cart.</p>
+<p class="file">Copy to <b>app/routes/retner-sw[.]js.jsx</b> (the brackets are part of the file name: Remix escapes the dot)</p>
+<pre><code>const RETNER_SW_URL = 'https://retner-smart-push.vercel.app/sw.js';
+
+export async function loader() {
+  let body = '';
+  try {
+    const res = await fetch(RETNER_SW_URL, {headers: {Accept: 'application/javascript'}});
+    if (res.ok) body = await res.text();
+  } catch (e) {
+    body = '';
+  }
+  if (!body) body = '/* Retner SmartPush service worker unavailable right now */';
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Service-Worker-Allowed': '/',
+      'Cache-Control': 'public, max-age=0, must-revalidate',
+    },
+  });
+}</code></pre>
+<div class="box">Check: open <code>https://www.brand.com/retner-sw.js</code> in a browser. You must see JavaScript starting with <code>/* Retner SmartPush service worker</code>.</div>
+
+<h2 class="break"><span class="step">3</span>Add it to app/root.jsx</h2>
+<p>In the skeleton the cart is a deferred promise in the root loader, so resolve it with <code>&lt;Await&gt;</code> before passing it on. Place the component at the end of <code>&lt;body&gt;</code>; it renders nothing itself.</p>
+<pre><code>import {Await, useRouteLoaderData} from '@remix-run/react';
+import {Suspense} from 'react';
+import {RetnerSmartPush} from '~/components/RetnerSmartPush';          // (1) import
+
+export function Layout({children}) {
+  const data = useRouteLoaderData('root');                              // (2) root loader data
+  return (
+    &lt;html lang="en"&gt;
+      &lt;head&gt;{/* unchanged */}&lt;/head&gt;
+      &lt;body&gt;
+        {children}
+        {/* (3) Retner popup */}
+        &lt;Suspense fallback={null}&gt;
+          &lt;Await resolve={data?.cart} errorElement={null}&gt;
+            {(cart) =&gt; (
+              &lt;RetnerSmartPush
+                storeKey="rsk_YOUR_KEY_HERE"
+                cart={cart}
+                customer={data?.customer ?? null}
+              /&gt;
+            )}
+          &lt;/Await&gt;
+        &lt;/Suspense&gt;
+      &lt;/body&gt;
+    &lt;/html&gt;
+  );
+}</code></pre>
+<p class="small">Tip: keep the key in an environment variable (<code>PUBLIC_RETNER_KEY</code>) and return it from the root loader instead of hard-coding it. If your root loader does not expose <code>customer</code>, leave that prop out; it is optional.</p>
+
+<h2><span class="step">4</span>Allow Retner in the Content-Security-Policy</h2>
+<p>Hydrogen's <code>createContentSecurityPolicy</code> (in <code>app/entry.server.jsx</code>) blocks scripts and connections from unknown origins. Add these entries; the values are merged with Hydrogen's defaults.</p>
+<pre><code>const {nonce, header, NonceProvider} = createContentSecurityPolicy({
+  shop: { checkoutDomain: context.env.PUBLIC_CHECKOUT_DOMAIN, storeDomain: context.env.PUBLIC_STORE_DOMAIN },
+  scriptSrc:  ["'self'", 'https://retner-smart-push.vercel.app'],
+  connectSrc: ["'self'", 'https://retner-smart-push.vercel.app', 'https://push-retner.vercel.app'],
+  imgSrc:     ["'self'", 'data:', 'https://cdn.shopify.com', 'https://push-retner.vercel.app'],
+  workerSrc:  ["'self'"],
+  styleSrc:   ["'self'", "'unsafe-inline'", 'https://cdn.shopify.com'],
+});</code></pre>
+<div class="box warn"><b class="t">Why this matters</b>Without the <code>scriptSrc</code> entry the embed never loads and the console shows <i>Refused to load the script … violates the Content Security Policy</i>. Without <code>connectSrc</code> the popup loads but every request fails. The embed itself contains no inline event handlers, so a nonce-based policy is fine.</div>
+
+<h2><span class="step">5</span>Optional, recommended</h2>
+<h3>5a. Product pages (browse abandonment, back-in-stock)</h3>
+<p>In <code>app/routes/products.$handle.jsx</code> tell Retner which product is open. Pass the Storefront API product object you already load:</p>
+<pre><code>import {useEffect} from 'react';
+// inside the Product component, where `product` comes from useLoaderData():
+useEffect(() => {
+  window.RetnerPush?.setProduct(product);
+  return () => window.RetnerPush?.setProduct(null);
+}, [product]);</code></pre>
+
+<h3>5b. "Stop marketing messages" link</h3>
+<p>Retner's consent texts point shoppers to <code>/apps/push/withdraw</code> on the store's website. Keep that address working with a one-line redirect to the page Retner hosts for this store.</p>
+<p class="file">Copy to <b>app/routes/apps.push.withdraw.jsx</b></p>
+<pre><code>import {redirect} from '@shopify/remix-oxygen';
+const RETNER_STORE_KEY = 'rsk_YOUR_KEY_HERE';
+export async function loader() {
+  return redirect(`https://retner-smart-push.vercel.app/withdraw?key=${encodeURIComponent(RETNER_STORE_KEY)}`, 302);
+}</code></pre>
+
+<h2 class="break"><span class="step">6</span>Test locally, then deploy</h2>
+<ol>
+  <li>Ask the merchant to add <code>http://localhost:3000</code> to the key's allowed websites (Settings → Hydrogen / headless → Edit websites).</li>
+  <li><code>npm run dev</code>, open <code>http://localhost:3000</code> in Chrome. The subscribe popup appears after the delay set in the app (default 5 s).</li>
+  <li>Click <b>Allow</b>, accept the browser prompt. The merchant sees the subscriber in <i>Contacts</i> within a minute and can send a test notification from the dashboard.</li>
+  <li>Click <b>Not now</b> instead, and the lead popup (if the merchant enabled it) follows after its own delay; submit a phone number to see the coupon.</li>
+  <li>Add something to the cart: the Network tab shows <code>POST …/track?key=…</code> with <code>"event":"cart"</code>.</li>
+  <li>Deploy to Oxygen (<code>npx shopify hydrogen deploy</code> or your pipeline) and repeat steps 2 to 5 on the production domain.</li>
+</ol>
+
+<h3>Checklist</h3>
+<table>
+  <tr><th>Check</th><th>Expected</th></tr>
+  <tr><td><code>https://www.brand.com/retner-sw.js</code></td><td>JavaScript, status 200, <code>Content-Type: application/javascript</code></td></tr>
+  <tr><td>Browser console on the home page</td><td>No "Refused to load / connect" CSP errors</td></tr>
+  <tr><td>Network: <code>GET …/config?key=…</code></td><td>Status 200, JSON with <code>"success":true</code></td></tr>
+  <tr><td>Allow → <code>POST …/subscribe?key=…</code></td><td>Status 200, <code>{"success":true}</code>; subscriber visible in the app</td></tr>
+  <tr><td>Test notification from the Retner dashboard</td><td>Arrives on the device; clicking opens the right page</td></tr>
+  <tr><td>Add to cart → <code>POST …/track</code></td><td>Status 200 (only after a subscription exists on this device)</td></tr>
+</table>
+
+<h2>Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause and fix</th></tr>
+  <tr><td>Nothing appears, no requests in the Network tab</td><td>Script blocked by CSP (step 4), or the component is not in <code>root.jsx</code>. Check the console.</td></tr>
+  <tr><td><code>…/config</code> answers <b>401</b></td><td>Key wrong or revoked, or this website address is not on the key's allowed list (<code>www</code> and non-<code>www</code> are different; <code>http://localhost:3000</code> must be added for local tests).</td></tr>
+  <tr><td>Popup does not show for you, but requests succeed</td><td>You already answered it: Retner remembers <i>Not now</i> for the number of days set in the app, "subscribed" after Allow, and a submitted lead form forever. Clear site data (Application → Storage) or use an incognito window.</td></tr>
+  <tr><td>Lead popup never shows</td><td>The merchant's plan must include the lead popup (Growth or higher) and it must be enabled in Popups; it may also be limited to product/cart pages.</td></tr>
+  <tr><td>Allow works but no notification arrives</td><td><code>/retner-sw.js</code> is not served (step 2), or the browser's site permission is blocked. On iOS Safari push only works after "Add to Home Screen", like on every website.</td></tr>
+  <tr><td>Abandoned-cart reminders do not fire</td><td>The <code>cart</code> prop is missing or not updated. Pass the Storefront API cart object (the one from the root loader) each time it changes.</td></tr>
+  <tr><td>Design changes from the app do not show up</td><td>The design is cached for 5 minutes in the browser and by Retner. Hard-refresh after 5 minutes.</td></tr>
+</table>
+
+<h2>Reference</h2>
+<h3>Script tag (any website, no React)</h3>
+<pre><code>&lt;script src="https://retner-smart-push.vercel.app/retner-embed.js" data-key="rsk_…" data-sw="/retner-sw.js" defer&gt;&lt;/script&gt;</code></pre>
+<p class="small"><code>data-key</code> storefront key (required) · <code>data-sw</code> path of the service worker on your domain (default <code>/retner-sw.js</code>) · <code>data-sw-scope</code> service worker scope (default <code>/</code>) · <code>data-base</code> Retner app origin (default <code>https://retner-smart-push.vercel.app</code>). Instead of attributes you can set <code>window.RetnerSmartPushConfig = {key, swPath, swScope, base}</code> before the script loads.</p>
+
+<h3>window.RetnerPush (the bridge the component uses)</h3>
+<table>
+  <tr><th>Call</th><th>What it does</th></tr>
+  <tr><td><code>setCart(cart)</code></td><td>Storefront API cart (<code>id</code>, <code>lines</code>, <code>cost</code>, <code>totalQuantity</code>) or a <code>/cart.js</code>-shaped object. Sends an update when the contents change.</td></tr>
+  <tr><td><code>setProduct(product)</code></td><td>Storefront API product on product pages; <code>null</code> elsewhere.</td></tr>
+  <tr><td><code>identify(customerId)</code></td><td><code>"gid://shopify/Customer/123"</code> or <code>"123"</code>; links this device to the customer.</td></tr>
+  <tr><td><code>page()</code></td><td>Call on every client-side navigation (the component does this).</td></tr>
+  <tr><td><code>subscribe()</code></td><td>Starts the browser permission flow yourself (for a custom button). Resolves <code>{success}</code>.</td></tr>
+  <tr><td><code>isSubscribed()</code>, <code>endpoint()</code></td><td>Whether this device subscribed, and its push endpoint.</td></tr>
+</table>
+
+<h3>Data stored in the shopper's browser</h3>
+<p class="small">localStorage: <code>retnerEndpoint</code>, <code>pushNotificationSubscribed</code>, <code>retnerMaybeLater</code>, <code>retnerLeadCaptured</code>, <code>retnerLeadClosedAt</code>, <code>retnerLeadShows</code>, <code>retnerCartSig</code>, <code>retnerLastVisit</code>, <code>retnerIdentified:*</code>. sessionStorage: <code>retnerPopupShown</code>, <code>retnerLeadShownSession</code>, <code>retnerPageViews</code>, <code>retnerPV:*</code>. No cookies are set.</p>
+
+<h3>What stays with Shopify</h3>
+<p class="small">Checkout, orders and abandoned checkouts are still Shopify's: Retner receives them through the order webhooks and the checkout pixel, so no work is needed on the storefront for order tracking or revenue attribution. Billing and plan changes happen in the Retner SmartPush app in Shopify Admin.</p>
+
+<div class="box ok"><b class="t">Done</b>With steps 1 to 4 in place the merchant manages everything from the app: popup design, lead form and games, coupons, campaigns, automations and segments. Design changes go live without a new deploy. Questions: reply to any Retner email or write to the address shown in the app.</div>
+
+</body>
+</html>

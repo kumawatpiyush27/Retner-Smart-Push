@@ -19,7 +19,11 @@
     "vite": "vite",
     "postinstall": "prisma generate",
     "db:add-refresh-token-columns": "prisma db execute --file prisma/sql/20261118_add_session_refresh_token.sql --schema prisma/schema.prisma",
-    "migrate:expiring-tokens": "node scripts/migrate-expiring-tokens.mjs"
+    "migrate:expiring-tokens": "node scripts/migrate-expiring-tokens.mjs",
+    "build:embed": "node scripts/build-embed.mjs",
+    "build:guide": "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=public/docs/retner-hydrogen-guide.pdf docs/hydrogen-guide.html",
+    "test": "node --import ./test/register-hooks.mjs test/headless.test.mjs",
+    "test:embed": "node test/smoke-embed.mjs"
   },
   "type": "module",
   "engines": {

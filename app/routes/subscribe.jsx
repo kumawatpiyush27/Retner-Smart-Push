@@ -2,7 +2,7 @@
 // Saves a shopper's push subscription and sends the welcome notification.
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
-import { verifyAppProxy } from "../app-proxy.server";
+import { verifyStorefront, cors, preflight } from "../headless.server";
 import { isValidPushEndpoint, normalizeCartToken } from "../tracking.server";
 import { appToken } from "../backend.server";
 
@@ -15,17 +15,18 @@ function clean(v, max) {
 }
 
 export const action = async ({ request }) => {
+    if (request.method === "OPTIONS") return preflight(request);
     if (request.method !== "POST") {
         return json({ error: "Method not allowed" }, { status: 405 });
     }
-    const proxy = verifyAppProxy(request);
+    const proxy = await verifyStorefront(request);
     if (!proxy) return json({ error: "Unauthorized" }, { status: 401 });
 
     try {
         const data = await request.json();
         const keys = data && data.keys;
         if (!isValidPushEndpoint(data && data.endpoint) || !keys || typeof keys.p256dh !== "string" || typeof keys.auth !== "string") {
-            return json({ error: "Missing required fields" }, { status: 400 });
+            return cors(proxy, json({ error: "Missing required fields" }, { status: 400 }));
         }
 
         const host = clean(data.storeDomain, 253);
@@ -70,9 +71,9 @@ export const action = async ({ request }) => {
             }
         }
 
-        return json({ success: true });
+        return cors(proxy, json({ success: true }));
     } catch (error) {
         console.error("Subscription Error:", error.message);
-        return json({ error: "Server error" }, { status: 500 });
+        return cors(proxy, json({ error: "Server error" }, { status: 500 }));
     }
 };

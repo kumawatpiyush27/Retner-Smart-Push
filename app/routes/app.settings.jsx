@@ -13,6 +13,7 @@ import {
   Divider,
   Checkbox,
   Banner,
+  Button,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, backendUpload } from "../backend.server";
@@ -127,6 +128,21 @@ export default function SettingsPage() {
             </Card>
           </Layout.Section>
         )}
+
+        <Layout.Section>
+          <Card>
+            <BlockStack gap="300">
+              <Text variant="headingMd" as="h2">Hydrogen / headless storefront</Text>
+              <Text tone="subdued">
+                Store built with Hydrogen or another custom front end instead of an Online Store theme? Create a storefront key and hand your
+                developer the guide. Theme stores do not need this.
+              </Text>
+              <InlineStack>
+                <Button url="/app/headless">Set up headless storefront</Button>
+              </InlineStack>
+            </BlockStack>
+          </Card>
+        </Layout.Section>
 
         <Layout.Section>
           <Card>

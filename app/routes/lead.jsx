@@ -3,7 +3,7 @@
 // the body. The backend decides consent channels and the reward (wheel prize,
 // coupon code); unique codes are then created in Shopify right away.
 import { json } from "@remix-run/node";
-import { verifyAppProxy } from "../app-proxy.server";
+import { verifyStorefront, cors, preflight } from "../headless.server";
 import { backendFetch } from "../backend.server";
 import { syncPendingRewards } from "../rewards.server";
 
@@ -18,8 +18,9 @@ function clientIp(request) {
 }
 
 export const action = async ({ request }) => {
+  if (request.method === "OPTIONS") return preflight(request);
   if (request.method !== "POST") return json({ error: "Method not allowed" }, { status: 405 });
-  const proxy = verifyAppProxy(request);
+  const proxy = await verifyStorefront(request);
   if (!proxy) return json({ success: false, error: "Unauthorized" }, { status: 401 });
   let data = {};
   try { data = await request.json(); } catch { data = {}; }
@@ -29,9 +30,9 @@ export const action = async ({ request }) => {
     customer_id: clean(data.customer_id, 40), country: clean(data.country, 2), page: clean(data.page, 300),
     client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300), event_ts: new Date().toISOString(),
   };
-  if (!body.phone && !body.email) return json({ success: false, error: "Enter a phone number or email." }, { status: 400 });
+  if (!body.phone && !body.email) return cors(proxy, json({ success: false, error: "Enter a phone number or email." }, { status: 400 }));
   const r = await backendFetch(proxy.shop, "/my-store/lead", { method: "POST", body });
-  if (!r.ok || !r.data.success) return json({ success: false, error: r.data.error || "Could not save" }, { status: r.ok ? 200 : r.status || 500 });
+  if (!r.ok || !r.data.success) return cors(proxy, json({ success: false, error: r.data.error || "Could not save" }, { status: r.ok ? 200 : r.status || 500 }));
   const reward = r.data.reward || null;
   // A fresh unique code is only usable at checkout once it exists in Shopify: do that
   // now (bounded), the cron catches anything that did not make it.
@@ -41,5 +42,5 @@ export const action = async ({ request }) => {
       new Promise((resolve) => setTimeout(resolve, 8000)),
     ]);
   }
-  return json({ success: true, contact_id: r.data.contact_id, consented: r.data.consented || [], reward }, { headers: { "Cache-Control": "no-store" } });
+  return cors(proxy, json({ success: true, contact_id: r.data.contact_id, consented: r.data.consented || [], reward }, { headers: { "Cache-Control": "no-store" } }));
 };

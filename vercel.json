@@ -1,5 +1,18 @@
 {
   "crons": [
     { "path": "/cron/rewards", "schedule": "*/10 * * * *" }
+  ],
+  "headers": [
+    {
+      "source": "/retner-embed.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    },
+    {
+      "source": "/docs/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=300" }]
+    }
   ]
 }

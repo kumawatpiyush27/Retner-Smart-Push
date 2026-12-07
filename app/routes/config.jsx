@@ -3,17 +3,19 @@
 // read); it hands us a `storefront` object with only what the theme needs.
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
-import { verifyAppProxy } from "../app-proxy.server";
+import { verifyStorefront, cors, preflightAction } from "../headless.server";
 import { backendFetch } from "../backend.server";
 import { recordStorefrontHeartbeat } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
 
+export const action = preflightAction;
+
 export const loader = async ({ request }) => {
-  const proxy = verifyAppProxy(request);
+  const proxy = await verifyStorefront(request);
   if (!proxy) return json({ success: false }, { status: 401 });
   try {
     const [rows, popupRes] = await Promise.all([
-      prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, logo_url FROM stores WHERE store_id = $1`, proxy.storeId).catch(() => []),
+      prisma.$queryRawUnsafe(`SELECT direct_prompt_enabled, logo_url, store_name FROM stores WHERE store_id = $1`, proxy.storeId).catch(() => []),
       backendFetch(proxy.shop, "/my-store/popup").catch(() => ({ ok: false, data: {} })),
       recordStorefrontHeartbeat(proxy.storeId, prismaDb(prisma)).catch(() => null),
     ]);
@@ -31,12 +33,12 @@ export const loader = async ({ request }) => {
       Object.assign(popup, popup.push || {}, { v: 3, push: popup.push, lead: popup.lead || null, brand: popup.brand || null, icon: popup.icon || null,
         collect: lead.enabled ? lead.collect : "none", collect_required: !!lead.required, consent_text: lead.consent_text || "", country: lead.country || "IN", reward_code: lead.reward_code || "" });
     }
-    return json(
-      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup, store_logo: row.logo_url || "" },
+    return cors(proxy, json(
+      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup, store_logo: row.logo_url || "", store_name: row.store_name || "" },
       { headers: { "Cache-Control": "public, max-age=300" } }
-    );
+    ));
   } catch (e) {
     console.error("Config error:", e.message);
-    return json({ success: true, direct_prompt_enabled: false });
+    return cors(proxy, json({ success: true, direct_prompt_enabled: false }));
   }
 };
