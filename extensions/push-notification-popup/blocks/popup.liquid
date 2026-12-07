@@ -107,6 +107,57 @@
   /* success toast */
   #retnerSuccessToast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(80px); background: #1a1a1a; color: #fff; padding: 12px 24px; border-radius: 30px; font-size: 14px; font-weight: 600; z-index: 10000000; opacity: 0; transition: all .4s cubic-bezier(.34,1.56,.64,1); pointer-events: none; white-space: nowrap; box-shadow: 0 8px 30px rgba(0,0,0,.3); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   #retnerSuccessToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  /* Lead popup v3: glass shell (blurred page, brand logo, headline, white card, "Secured by Retner"). Mirrored in the app's PopupPreview.jsx. */
+  #retnerGlass { position: fixed; inset: 0; z-index: 9999999; display: none; font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  #retnerGlass.active { display: block; }
+  #retnerGlass.rg-store-font { font-family: inherit; }
+  #retnerGlass .rg-shade { position: absolute; inset: 0; background: rgba(40,32,28,.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  #retnerGlass.rg-solid .rg-shade { background: var(--rg-accent); opacity: .94; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #retnerGlass.rg-image .rg-shade { background-size: cover; background-position: center; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #retnerGlass.rg-image .rg-shade::after { content: ""; position: absolute; inset: 0; background: rgba(20,16,14,.45); }
+  #retnerGlass .rg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 360px; max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow: auto; border-radius: 28px; background: rgba(140,128,120,.6); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.35); box-shadow: 0 24px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; animation: rpPop .35s cubic-bezier(.34,1.56,.64,1); color: #fff; }
+  #retnerGlass .rg-x { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border-radius: 14px; border: 0; background: rgba(255,255,255,.35); color: #3b3236; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 2; }
+  #retnerGlass .rg-top { padding: 30px 18px 14px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #retnerGlass .rg-logo { height: 38px; max-width: 160px; object-fit: contain; display: block; }
+  #retnerGlass .rg-mono { width: 44px; height: 44px; border-radius: 12px; background: var(--rg-accent); color: var(--rg-on-accent); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; }
+  #retnerGlass .rg-title { margin: 14px 0 0; font-size: 24px; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; color: #fff; }
+  #retnerGlass .rg-msg { margin: 6px 0 0; font-size: 13.5px; opacity: .92; color: #fff; }
+  #retnerGlass .rg-card { margin: 0 8px 8px; background: #fff; color: #1e2430; border-radius: 20px; padding: 16px 14px 10px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+  #retnerGlass .rg-ct { font-size: 16px; font-weight: 700; }
+  #retnerGlass .rg-cm { font-size: 12.5px; color: #5e5458; margin-top: -6px; }
+  #retnerGlass .rg-field { display: flex; align-items: center; height: 44px; border: 1px solid #dcd6d9; border-radius: 12px; overflow: hidden; background: #fff; }
+  #retnerGlass .rg-field.rg-err { border-color: #dc2626; }
+  #retnerGlass .rg-field b { font-weight: 400; color: #1f1a1c; padding: 0 10px; border-right: 1px solid #dcd6d9; white-space: nowrap; font-size: 14px; }
+  #retnerGlass .rg-field input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 15px; padding: 0 10px; color: #1f1a1c; }
+  #retnerGlass .rg-fieldmsg { display: none; font-size: 11.5px; color: #dc2626; text-align: left; margin-top: -4px; }
+  #retnerGlass .rg-consent { display: flex; align-items: flex-start; justify-content: center; gap: 7px; font-size: 11.5px; color: #3b3236; text-align: left; cursor: pointer; }
+  #retnerGlass .rg-consent input { margin: 2px 0 0; flex-shrink: 0; }
+  #retnerGlass .rg-btn { height: 44px; border: 0; border-radius: 12px; background: var(--rg-accent); color: var(--rg-on-accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  #retnerGlass .rg-btn[disabled] { opacity: .7; cursor: default; }
+  #retnerGlass .rg-skip { background: none; border: 0; font: inherit; font-size: 12px; color: #8a8186; cursor: pointer; padding: 2px; }
+  #retnerGlass .rg-foot { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #8a8186; padding-top: 2px; }
+  #retnerGlass .rg-foot a { color: inherit; text-decoration: none; }
+  #retnerGlass .rg-secured { display: inline-flex; align-items: center; gap: 4px; color: #1f1a1c; font-weight: 600; }
+  #retnerGlass .rg-secured svg { width: 12px; height: 12px; }
+  #retnerGlass .rg-code { display: inline-block; margin: 2px auto; padding: 10px 18px; border: 1px dashed #c9c1c5; border-radius: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 18px; font-weight: 700; letter-spacing: 1px; color: #1f1a1c; }
+  #retnerGlass .rg-prize { font-size: 14px; font-weight: 700; color: #1f1a1c; }
+  #retnerGlass .rg-wheelwrap { position: relative; width: 220px; height: 220px; margin: 14px auto 0; }
+  #retnerGlass .rg-wheel { width: 220px; height: 220px; display: block; will-change: transform; }
+  #retnerGlass .rg-pointer { position: absolute; top: -6px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 11px solid transparent; border-right: 11px solid transparent; border-top: 20px solid #fff; filter: drop-shadow(0 2px 2px rgba(0,0,0,.3)); }
+  #retnerGlass .rg-scratch { position: relative; width: 230px; height: 110px; margin: 14px auto 0; border-radius: 16px; overflow: hidden; background: #fff; color: #1f1a1c; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 22px; letter-spacing: .5px; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #retnerGlass .rg-scratch canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #retnerGlass .rg-scratch .rg-hint { position: absolute; left: 0; right: 0; bottom: 8px; font-size: 11px; font-weight: 600; color: #fff; text-align: center; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.4); }
+  #retnerGlass .rg-hidden { display: none !important; }
+  @media (max-width: 768px) { #retnerGlass .rg { left: 8px; right: 8px; top: 8px; bottom: 8px; transform: none; width: auto; max-width: none; max-height: none; animation: rpIn .4s ease-out; } #retnerGlass .rg-top { flex: 1; } }
+  /* Offer icon (lead popup v3): a small round button that reopens the offer. */
+  #retnerIcon { position: fixed; bottom: 20px; right: 20px; width: 50px; height: 50px; border-radius: 25px; border: 0; background: var(--rg-icon, #111111); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.25); z-index: 9999990; cursor: pointer; display: none; align-items: center; justify-content: center; }
+  #retnerIcon.active { display: flex; animation: rpIn .45s cubic-bezier(.34,1.56,.64,1); }
+  #retnerIcon.rg-left { right: auto; left: 20px; }
+  #retnerIcon.rg-beside { right: 84px; }
+  #retnerIcon svg { width: 24px; height: 24px; }
+  #retnerIconTip { position: absolute; bottom: 58px; right: 0; background: #fff; color: #1f1a1c; font-size: 12.5px; font-weight: 600; padding: 8px 12px; border-radius: 10px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,.18); display: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  #retnerIconTip.active { display: block; }
+  #retnerIcon.rg-left #retnerIconTip { right: auto; left: 0; }
 {% endstyle %}
 
 <div id="retnerPushRoot">
@@ -175,6 +226,38 @@
       <button class="rp-allow" style="width:100%;" id="retnerLeadSuccessBtn" onclick="window.__retnerHideLead && window.__retnerHideLead()">Continue</button>
     </div>
   </div>
+
+  <!-- 3. Lead popup v3: glass shell (login / spin / scratch) -->
+  <div id="retnerGlass" aria-hidden="false">
+    <div class="rg-shade" id="retnerGlassShade"></div>
+    <div class="rg" role="dialog" aria-label="Offer">
+      <button class="rg-x" onclick="handleRetnerLeadClose()" aria-label="Close">✕</button>
+      <div class="rg-top">
+        <div id="retnerGlassLogo"></div>
+        <p class="rg-title" id="retnerGlassTitle"></p>
+        <p class="rg-msg" id="retnerGlassMsg"></p>
+        <div id="retnerGlassGame"></div>
+      </div>
+      <div class="rg-card" id="retnerGlassCard">
+        <div class="rg-ct" id="retnerGlassCt"></div>
+        <div class="rg-cm" id="retnerGlassCm"></div>
+        <div class="rg-field" id="retnerGlassField"><b id="retnerGlassCc">+91</b><input id="retnerGlassInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="Phone number" aria-label="Phone number"></div>
+        <div class="rg-fieldmsg" id="retnerGlassMsgErr"></div>
+        <label class="rg-consent" id="retnerGlassConsent"><input type="checkbox" id="retnerGlassConsentBox"><span id="retnerGlassConsentText"></span></label>
+        <button class="rg-btn" id="retnerGlassBtn" onclick="handleRetnerLeadSubmit()">Continue</button>
+        <button class="rg-skip" id="retnerGlassSkip" onclick="handleRetnerLeadClose()">No thanks</button>
+        <div class="rg-foot"><span><a href="/policies/terms-of-service" target="_blank" rel="noopener">T&amp;C</a> | <a href="/policies/privacy-policy" target="_blank" rel="noopener">Privacy</a></span><a class="rg-secured" id="retnerGlassSecured" href="https://retner.ai" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v6c0 5 3.3 8.6 7.5 10 4.2-1.4 7.5-5 7.5-10v-6z"/><path d="m9 12 2 2 4-4"/></svg>Secured by Retner</a></div>
+      </div>
+      <div class="rg-card rg-hidden" id="retnerGlassDone">
+        <div class="rg-ct" id="retnerGlassDoneTitle"></div>
+        <div class="rg-prize" id="retnerGlassPrize"></div>
+        <div class="rg-code" id="retnerGlassCode"></div>
+        <div class="rg-cm" id="retnerGlassDoneMsg"></div>
+        <button class="rg-btn" id="retnerGlassDoneBtn" onclick="window.__retnerHideLead && window.__retnerHideLead()">Continue</button>
+      </div>
+    </div>
+  </div>
+  <button id="retnerIcon" type="button" aria-label="Your offer"></button>
 </div>
 
 <div id="retnerSuccessToast">✅ You're subscribed! You'll now get updates.</div>
@@ -200,6 +283,7 @@
       ribbon_text: '', fine_print: '', success_title: '', success_message: '', success_button: 'Continue'
     };
     var lead = null; // { enabled, layout, ..., collect, trigger, delay, later_days, max_shows, pages }
+    var brand = null, icon = null; // v3: brand kit and the offer icon
     var bypassTheme = {{ block.settings.bypass_custom_popup | json }};
     var storeLogo = '';
 
@@ -229,6 +313,7 @@
       $('retnerSuccessTitle').textContent = d.success_title || "You're in! 🎉"; $('retnerSuccessMsg').textContent = d.success_message || ''; $('retnerSuccessBtn').textContent = d.success_button || 'Continue';
     }
     function applyLead(d) {
+      if (d.layout === 'glass') { buildGlass(d); return; }
       var p = $('retnerLeadPopup'); if (!p) return;
       vars(p, d);
       p.className = 'rp rp-' + d.layout + (d.position === 'left' ? ' rp-left' : '');
@@ -320,12 +405,12 @@
       return true;
     }
     function showLead() {
-      var p = $('retnerLeadPopup'); if (!p) return;
-      p.classList.add('active'); if (lead.layout === 'center' || lead.layout === 'sheet') shade(true, 'lead');
+      if (glassOn()) { openGlass(); }
+      else { var p = $('retnerLeadPopup'); if (!p) return; p.classList.add('active'); if (lead.layout === 'center' || lead.layout === 'sheet') shade(true, 'lead'); }
       sessionStorage.setItem('retnerLeadShownSession', 'true');
       LS.set('retnerLeadShows', String(parseInt(LS.get('retnerLeadShows') || '0') + 1));
     }
-    window.__retnerHideLead = function () { var p = $('retnerLeadPopup'); if (p) p.classList.remove('active'); shade(false, 'lead'); };
+    window.__retnerHideLead = function () { var p = $('retnerLeadPopup'); if (p) p.classList.remove('active'); shade(false, 'lead'); closeGlass(); if (lead && !LS.get('retnerLeadCaptured')) setTimeout(showIcon, 400); };
     function leadStep() {
       if (!leadAllowed()) return;
       if (lead.trigger === 'second_page') {
@@ -335,6 +420,7 @@
       setTimeout(function () { if (leadAllowed()) showLead(); }, (lead.delay || 0) * 1000);
     }
     window.__retnerSubmitLead = async function () {
+      if (glassOn()) return glassSubmit();
       var inp = $('retnerLeadInput'), field = $('retnerLeadField'), msg = $('retnerLeadMsg'), btn = $('retnerLeadBtn');
       var raw = (inp.value || '').trim(), isEmail = /@/.test(raw), digits = raw.replace(/\D/g, '');
       var okPhone = (lead.collect === 'phone' || lead.collect === 'either') && !isEmail && digits.length >= 8 && digits.length <= 15;
@@ -345,17 +431,193 @@
         inp.focus(); return;
       }
       field.classList.remove('rp-err'); msg.style.display = 'none'; btn.disabled = true;
-      var body = { consent: !!$('retnerConsentBox').checked, consent_text: $('retnerConsentText').textContent, country: lead.country || 'IN', page: location.pathname.slice(0, 200) };
+      var body = { consent: !!$('retnerConsentBox').checked, country: lead.country || 'IN', page: location.pathname.slice(0, 200) };
       if (okPhone) body.phone = raw; else body.email = raw;
       try { var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta; if (m && m.page && m.page.customerId) body.customer_id = String(m.page.customerId); } catch (e) {}
       try { if (window.PushNotifications && window.PushNotifications.endpoint) body.endpoint = await window.PushNotifications.endpoint(); } catch (e) {}
       var ok = false;
-      try { var r = await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }); var j = await r.json(); ok = !!(j && j.success); if (!ok) { msg.style.display = 'block'; msg.textContent = (j && j.error) || 'Could not save. Please try again.'; } } catch (e) { msg.style.display = 'block'; msg.textContent = 'Could not save. Please try again.'; }
+      var j = null;
+      try { var r = await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }); j = await r.json(); ok = !!(j && j.success); if (!ok) { msg.style.display = 'block'; msg.textContent = (j && j.error) || 'Could not save. Please try again.'; } } catch (e) { msg.style.display = 'block'; msg.textContent = 'Could not save. Please try again.'; }
       btn.disabled = false;
       if (!ok) return;
-      LS.set('retnerLeadCaptured', Date.now().toString());
+      LS.set('retnerLeadCaptured', Date.now().toString()); hideIcon();
+      if (j.reward && j.reward.code) { $('retnerSuccessCode').textContent = j.reward.code; $('retnerSuccessCode').classList.remove('rp-hidden'); }
       $('retnerLeadBody').style.display = 'none'; $('retnerLeadSuccess').style.display = 'block';
     };
+
+    // ---- lead popup v3: glass shell, games (spin / scratch), offer icon, exit intent
+    var SECURED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v6c0 5 3.3 8.6 7.5 10 4.2-1.4 7.5-5 7.5-10v-6z"/><path d="m9 12 2 2 4-4"/></svg>';
+    var GIFT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v10H4V12"/><path d="M2 7h20v5H2z"/><path d="M12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
+    function escH(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function rewardLabel(d) {
+      if (!d || !d.reward_type || d.reward_type === 'none') return 'Surprise offer';
+      if (d.reward_type === 'percent') return d.reward_value + '% OFF';
+      if (d.reward_type === 'fixed') return ((d.country || 'IN').toUpperCase() === 'IN' ? '₹' : '') + d.reward_value + ' OFF';
+      if (d.reward_type === 'free_shipping') return 'FREE SHIPPING';
+      if (d.reward_type === 'gift') return 'FREE GIFT';
+      return 'Surprise offer';
+    }
+    function wheelSvg(labels, accent) {
+      var n = Math.max(2, labels.length), out = '', c = 100, r = 96;
+      for (var i = 0; i < n; i++) {
+        var a0 = (i / n) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2, am = (a0 + a1) / 2;
+        var dark = i % 2 === 0, fill = dark ? accent : '#ffffff', ink = dark ? onAccent(accent) : '#1f1a1c';
+        out += '<path d="M' + c + ' ' + c + ' L' + (c + r * Math.cos(a0)).toFixed(1) + ' ' + (c + r * Math.sin(a0)).toFixed(1) + ' A' + r + ' ' + r + ' 0 0 1 ' + (c + r * Math.cos(a1)).toFixed(1) + ' ' + (c + r * Math.sin(a1)).toFixed(1) + ' Z" fill="' + fill + '"/>';
+        var tx = c + 60 * Math.cos(am), ty = c + 60 * Math.sin(am), deg = am * 180 / Math.PI + 90;
+        out += '<text x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" transform="rotate(' + deg.toFixed(1) + ' ' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ')" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="800" fill="' + ink + '">' + escH(labels[i] || '') + '</text>';
+      }
+      return '<svg class="rg-wheel" id="retnerWheel" viewBox="0 0 200 200" aria-hidden="true">' + out + '<circle cx="100" cy="100" r="96" fill="none" stroke="#fff" stroke-width="4"/><circle cx="100" cy="100" r="16" fill="#fff"/><circle cx="100" cy="100" r="7" fill="' + accent + '"/></svg>';
+    }
+    var glassBuilt = false, scratchDone = false, spinState = null;
+    function glassOn() { return !!(lead && lead.layout === 'glass'); }
+    function buildGlass(d) {
+      var g = $('retnerGlass'); if (!g) return;
+      var b = brand || {};
+      var accent = b.accent || d.accent || '#111111';
+      g.style.setProperty('--rg-accent', accent); g.style.setProperty('--rg-on-accent', onAccent(accent));
+      g.className = (b.bg_style === 'solid' ? 'rg-solid' : b.bg_style === 'image' && b.bg_image_url ? 'rg-image' : '') + (b.font === 'store' ? ' rg-store-font' : '');
+      var sh = $('retnerGlassShade'); sh.style.backgroundImage = (b.bg_style === 'image' && b.bg_image_url) ? 'url("' + b.bg_image_url.replace(/"/g, '') + '")' : '';
+      var logo = d.logo_url || b.logo_url || storeLogo;
+      var name = {{ shop.name | json }};
+      $('retnerGlassLogo').innerHTML = logo ? '<img class="rg-logo" src="' + escH(logo) + '" alt="">' : '<span class="rg-mono">' + escH(String(name || 'S').trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('')) + '</span>';
+      $('retnerGlassTitle').textContent = d.title || ''; $('retnerGlassMsg').textContent = d.message || ''; $('retnerGlassMsg').classList.toggle('rg-hidden', !d.message);
+      var game = $('retnerGlassGame'); game.innerHTML = '';
+      if (d.game === 'spin') { game.innerHTML = '<div class="rg-wheelwrap">' + wheelSvg((d.prizes || []).map(function (p) { return p.label; }), accent) + '<div class="rg-pointer"></div></div>'; }
+      else if (d.game === 'scratch') { game.innerHTML = '<div class="rg-scratch" id="retnerScratch"><span>' + escH(rewardLabel(d)) + '</span><canvas id="retnerScratchCanvas"></canvas><div class="rg-hint">Scratch to reveal your offer</div></div>'; }
+      $('retnerGlassCt').textContent = d.card_title || ''; $('retnerGlassCt').classList.toggle('rg-hidden', !d.card_title);
+      $('retnerGlassCm').textContent = d.card_message || ''; $('retnerGlassCm').classList.toggle('rg-hidden', !d.card_message);
+      var cc = CC[(d.country || 'IN').toUpperCase()] || '+91', inp = $('retnerGlassInput');
+      $('retnerGlassCc').textContent = d.collect === 'email' ? '@' : cc; $('retnerGlassCc').style.display = d.collect === 'either' ? 'none' : '';
+      inp.type = d.collect === 'email' ? 'email' : (d.collect === 'either' ? 'text' : 'tel'); inp.inputMode = d.collect === 'phone' ? 'tel' : (d.collect === 'email' ? 'email' : 'text');
+      inp.placeholder = d.collect === 'email' ? 'you@email.com' : (d.collect === 'either' ? 'Phone number or email' : 'Phone number');
+      $('retnerGlassConsentText').textContent = d.consent_text || ''; $('retnerGlassConsent').classList.toggle('rg-hidden', !d.consent_text);
+      $('retnerGlassConsentBox').checked = false; // never pre-ticked
+      $('retnerGlassBtn').textContent = d.button_text || 'Continue'; $('retnerGlassSkip').textContent = d.skip_text || 'No thanks';
+      $('retnerGlassSecured').classList.toggle('rg-hidden', !d.show_brand);
+      // Scratch: the card (save the offer) appears once the offer is revealed.
+      $('retnerGlassCard').classList.toggle('rg-hidden', d.game === 'scratch' && !scratchDone);
+      $('retnerGlassDone').classList.add('rg-hidden');
+      $('retnerGlassDoneTitle').textContent = d.success_title || 'Thank you'; $('retnerGlassDoneMsg').textContent = d.success_message || ''; $('retnerGlassDoneBtn').textContent = d.success_button || 'Continue';
+      glassBuilt = true;
+    }
+    function openGlass() {
+      var g = $('retnerGlass'); if (!g) return;
+      if (!glassBuilt) buildGlass(lead);
+      g.classList.add('active');
+      if (lead.game === 'scratch' && !scratchDone) setTimeout(initScratch, 50);
+    }
+    function closeGlass() { var g = $('retnerGlass'); if (g) g.classList.remove('active'); }
+    function initScratch() {
+      var box = $('retnerScratch'), cv = $('retnerScratchCanvas'); if (!box || !cv || cv.__ready) return; cv.__ready = true;
+      var w = box.clientWidth, h = box.clientHeight, ratio = window.devicePixelRatio || 1;
+      cv.width = w * ratio; cv.height = h * ratio;
+      var ctx = cv.getContext('2d'); ctx.scale(ratio, ratio);
+      var grad = ctx.createLinearGradient(0, 0, w, h); grad.addColorStop(0, '#b9b1b5'); grad.addColorStop(1, '#8f868b');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'destination-out';
+      var down = false, moves = 0;
+      function pos(e) { var r = cv.getBoundingClientRect(), t = e.touches ? e.touches[0] : e; return { x: t.clientX - r.left, y: t.clientY - r.top }; }
+      function scratch(e) { if (!down) return; e.preventDefault(); var p = pos(e); ctx.beginPath(); ctx.arc(p.x, p.y, 18, 0, Math.PI * 2); ctx.fill(); if (++moves % 6 === 0) check(); }
+      function check() {
+        var img = ctx.getImageData(0, 0, cv.width, cv.height).data, clear = 0, total = 0;
+        for (var i = 3; i < img.length; i += 64) { total++; if (img[i] === 0) clear++; }
+        if (clear / total > 0.45) reveal();
+      }
+      function reveal() {
+        if (scratchDone) return; scratchDone = true;
+        cv.style.transition = 'opacity .5s'; cv.style.opacity = '0'; var hint = box.querySelector('.rg-hint'); if (hint) hint.style.display = 'none';
+        setTimeout(function () { cv.style.display = 'none'; $('retnerGlassCard').classList.remove('rg-hidden'); }, 500);
+      }
+      cv.addEventListener('mousedown', function (e) { down = true; scratch(e); }); cv.addEventListener('touchstart', function (e) { down = true; scratch(e); }, { passive: false });
+      cv.addEventListener('mousemove', scratch); cv.addEventListener('touchmove', scratch, { passive: false });
+      window.addEventListener('mouseup', function () { down = false; }); window.addEventListener('touchend', function () { down = false; });
+    }
+    // The wheel turns until the server answers, then lands on the prize it chose.
+    function spinStart() {
+      var wheel = $('retnerWheel'); if (!wheel) return;
+      var angle = 0, last = null, speed = 0.9; // degrees per ms
+      spinState = { wheel: wheel, angle: 0, stop: false };
+      function frame(t) {
+        if (spinState.stop) return;
+        if (last !== null) { angle += (t - last) * speed; }
+        last = t; spinState.angle = angle; wheel.style.transform = 'rotate(' + angle + 'deg)';
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+    function spinLand(index, done) {
+      var n = Math.max(2, (lead.prizes || []).length), st = spinState; if (!st) return done();
+      st.stop = true;
+      var cur = st.angle % 360, target = (360 - ((index + 0.5) * 360 / n)) % 360, delta = (target - cur + 360) % 360;
+      var finalAngle = st.angle + delta + 360 * 4;
+      st.wheel.style.transition = 'transform 4.2s cubic-bezier(.12,.75,.1,1)';
+      requestAnimationFrame(function () { st.wheel.style.transform = 'rotate(' + finalAngle + 'deg)'; });
+      setTimeout(done, 4400);
+    }
+    function glassDone(reward) {
+      var d = lead, code = (reward && reward.code) || d.reward_code || '';
+      $('retnerGlassCard').classList.add('rg-hidden');
+      var done = $('retnerGlassDone'); done.classList.remove('rg-hidden');
+      var label = reward && reward.label ? reward.label : (d.game === 'form' || d.game === 'scratch' ? rewardLabel(d) : '');
+      $('retnerGlassPrize').textContent = label && d.reward_type !== 'none' ? label : ''; $('retnerGlassPrize').classList.toggle('rg-hidden', !label || d.reward_type === 'none' && !reward);
+      $('retnerGlassCode').textContent = code; $('retnerGlassCode').classList.toggle('rg-hidden', !code);
+    }
+    async function glassSubmit() {
+      var inp = $('retnerGlassInput'), field = $('retnerGlassField'), msg = $('retnerGlassMsgErr'), btn = $('retnerGlassBtn');
+      var raw = (inp.value || '').trim(), isEmail = /@/.test(raw), digits = raw.replace(/\D/g, '');
+      var okPhone = (lead.collect === 'phone' || lead.collect === 'either') && !isEmail && digits.length >= 8 && digits.length <= 15;
+      var okEmail = (lead.collect === 'email' || lead.collect === 'either') && isEmail && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw);
+      if (!okPhone && !okEmail) {
+        field.classList.add('rg-err'); msg.style.display = 'block';
+        msg.textContent = lead.collect === 'email' ? 'Please enter a valid email.' : (lead.collect === 'phone' ? 'Please enter a valid phone number.' : 'Please enter a phone number or email.');
+        inp.focus(); return;
+      }
+      field.classList.remove('rg-err'); msg.style.display = 'none'; btn.disabled = true;
+      var body = { consent: !!$('retnerGlassConsentBox').checked, country: lead.country || 'IN', page: location.pathname.slice(0, 200) };
+      if (okPhone) body.phone = raw; else body.email = raw;
+      try { var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta; if (m && m.page && m.page.customerId) body.customer_id = String(m.page.customerId); } catch (e) {}
+      try { if (window.PushNotifications && window.PushNotifications.endpoint) body.endpoint = await window.PushNotifications.endpoint(); } catch (e) {}
+      if (lead.game === 'spin') spinStart();
+      var j = null;
+      try { var r = await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }); j = await r.json(); } catch (e) { j = null; }
+      var ok = !!(j && j.success);
+      if (!ok) {
+        if (spinState) { spinState.stop = true; spinState = null; }
+        btn.disabled = false; msg.style.display = 'block'; msg.textContent = (j && j.error) || 'Could not save. Please try again.'; return;
+      }
+      LS.set('retnerLeadCaptured', Date.now().toString()); hideIcon();
+      var reward = j.reward || null;
+      if (lead.game === 'spin' && reward && typeof reward.prize_index === 'number') spinLand(reward.prize_index, function () { glassDone(reward); });
+      else { if (spinState) { spinState.stop = true; } glassDone(reward); }
+    }
+    // Offer icon: reopens the offer after the popup was closed, or is the only way in (icon_only).
+    function iconAllowed() { return !!(lead && lead.enabled && icon && icon.enabled && !LS.get('retnerLeadCaptured') && pageMatches(lead.pages)); }
+    function showIcon() {
+      var el = $('retnerIcon'); if (!el || !iconAllowed()) return;
+      el.style.setProperty('--rg-icon', icon.color || '#111111');
+      el.className = 'active' + (icon.placement === 'floating' ? ' rg-left' : icon.placement === 'beside' ? ' rg-beside' : '');
+      var tipAt = parseInt(LS.get('retnerIconTipAt') || '0'), days = icon.tooltip_days || 7;
+      if (icon.tooltip && (!tipAt || (Date.now() - tipAt) / 86400000 >= days)) {
+        $('retnerIconTip').textContent = icon.tooltip; $('retnerIconTip').classList.add('active'); LS.set('retnerIconTipAt', Date.now().toString());
+        setTimeout(function () { $('retnerIconTip').classList.remove('active'); }, 6000);
+      }
+    }
+    function hideIcon() { var el = $('retnerIcon'); if (el) el.className = ''; }
+    function initIcon() {
+      if (!iconAllowed()) return;
+      $('retnerIcon').innerHTML = GIFT_SVG + '<span id="retnerIconTip"></span>';
+      $('retnerIcon').onclick = function () { $('retnerIconTip').classList.remove('active'); if (glassOn()) openGlass(); else { if (!lead.layout) lead.layout = 'sheet'; var p = $('retnerLeadPopup'); if (p) { p.classList.add('active'); if (lead.layout === 'center' || lead.layout === 'sheet') shade(true, 'lead'); } } };
+      if (lead.trigger === 'icon_only' || LS.get('retnerLeadClosedAt') || parseInt(LS.get('retnerLeadShows') || '0') >= (lead.max_shows || 3)) setTimeout(showIcon, (lead.delay || 0) * 1000);
+    }
+    // Exit intent: the pointer leaves through the top of the window (desktop). Phones have no
+    // pointer, so there the popup comes after the delay instead (at least 15 s).
+    function armExitIntent() {
+      if (!leadAllowed()) return;
+      var fired = false;
+      function go() { if (fired) return; fired = true; if (leadAllowed()) showLead(); }
+      if (isMobile) { setTimeout(go, Math.max(15, lead.delay || 0) * 1000); return; }
+      document.addEventListener('mouseout', function (e) { if (!e.relatedTarget && e.clientY <= 0) go(); });
+    }
 
     // ---- run
     var initPopup = async function () {
@@ -368,16 +630,19 @@
             storeLogo = config.store_logo || '';
             var pp = config.popup;
             if (pp && typeof pp === 'object') {
-              if (pp.push) { for (var k in pp.push) push[k] = pp.push[k]; lead = pp.lead || null; }
+              if (pp.push) { for (var k in pp.push) push[k] = pp.push[k]; lead = pp.lead || null; brand = pp.brand || null; icon = pp.icon || null; }
               else { for (var k2 in pp) push[k2] = pp[k2]; if (pp.collect && pp.collect !== 'none') lead = Object.assign({ enabled: true, layout: 'sheet', trigger: 'after_push', delay: 10, later_days: 3, max_shows: 3, pages: 'all', collect: pp.collect, required: true, button_text: pp.allow_text, skip_text: 'No thanks' }, pp); }
             }
             if (config.direct_prompt_enabled) push.bypass = true;
           }
         } catch (e) { console.error('[Retner] Failed to fetch push config', e); }
-      } else if (window.__retnerPreviewLead) { lead = window.__retnerPreviewLead; }
+      } else if (window.__retnerPreviewLead) { lead = window.__retnerPreviewLead; brand = window.__retnerPreviewBrand || null; }
       applyPush(push); if (lead && lead.enabled) applyLead(lead);
+      initIcon();
       await subscribeStep();
       if (!lead || !lead.enabled) return;
+      if (lead.trigger === 'icon_only') return;
+      if (lead.trigger === 'exit_intent') { armExitIntent(); return; }
       if (lead.trigger === 'timer') { setTimeout(function () { if (leadAllowed()) showLead(); }, Math.max(0, (lead.delay || 0) * 1000)); }
       else leadStep();
     };

@@ -148,6 +148,11 @@ export default function ContactsPage() {
               </InlineGrid>
               <Divider />
               <BlockStack gap="100">
+                <Text variant="headingSm" as="h3">Consent records</Text>
+                {(d.consents || []).length ? d.consents.map((c, i) => <Text key={i} variant="bodySm">{c.status === "granted" ? "✓" : "✕"} {c.channel} · {c.status} · {c.source || "popup"}{c.text_shown ? ` · “${c.text_shown}”` : ""} · {ago(c.event_ts || c.received_ts)}</Text>) : <Text tone="subdued" variant="bodySm">No consent records yet</Text>}
+              </BlockStack>
+              <Divider />
+              <BlockStack gap="100">
                 <Text variant="headingSm" as="h3">Timeline</Text>
                 {d.events.length ? d.events.map((e, i) => <Text key={i} variant="bodySm">{e.kind} · {ago(e.at)}{e.data?.order_id ? ` · order ${e.data.order_id}` : ""}</Text>) : <Text tone="subdued" variant="bodySm">No events yet</Text>}
               </BlockStack>

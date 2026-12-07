@@ -1,0 +1,233 @@
+// Integrations: outgoing webhooks (lead.captured, consent.changed, cart.abandoned …)
+// to the merchant's WhatsApp / SMS / email platform, and the inbound consent
+// endpoint that platform calls back for double opt-in and STOP. Backed by
+// /my-store/webhooks on the backend (see backend/webhooks.js).
+import { useEffect, useState } from "react";
+import { json } from "@remix-run/node";
+import { useActionData, useFetcher, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
+import {
+  Page, Layout, Card, Text, BlockStack, InlineStack, InlineGrid, Box, Badge, Button, Banner, TextField, Checkbox, Divider, Modal, IndexTable,
+} from "@shopify/polaris";
+import { authenticate } from "../shopify.server";
+import { backendFetch } from "../backend.server";
+
+const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+
+const EVENT_HELP = {
+  "lead.captured": "A shopper submitted the lead popup (phone/email, consent, reward).",
+  "reward.claimed": "A coupon code was handed out from the popup.",
+  "lead.verified": "Your platform confirmed consent (double opt-in).",
+  "consent.changed": "Consent withdrawn (STOP, “Nahi”, the withdraw page).",
+  "browse.abandoned": "Products viewed, then 30 minutes quiet.",
+  "cart.abandoned": "Cart untouched for 30 minutes.",
+  "checkout.abandoned": "Checkout untouched for 30 minutes, no order since.",
+  "order.placed": "An order came in (Shopify order webhook).",
+  "push.subscribed": "A browser subscribed to push notifications.",
+};
+
+export const loader = async ({ request }) => {
+  const { session } = await authenticate.admin(request);
+  const url = new URL(request.url);
+  const deliveriesFor = url.searchParams.get("deliveries");
+  if (deliveriesFor) {
+    const r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(deliveriesFor)}/deliveries?limit=50`);
+    return json({ deliveries: r.ok && r.data.success ? r.data.deliveries : [] });
+  }
+  const r = await backendFetch(session.shop, "/my-store/webhooks");
+  return json({
+    destinations: r.ok && r.data.success ? r.data.destinations : [],
+    events: r.ok && r.data.success ? r.data.events : Object.keys(EVENT_HELP),
+    storeId: session.shop.split(".")[0],
+    inboundUrl: `${BACKEND_URL}/webhooks/inbound/consent`,
+    error: r.ok && r.data.success ? null : "Could not load integrations. Please refresh.",
+  });
+};
+
+export const action = async ({ request }) => {
+  const { session } = await authenticate.admin(request);
+  const form = await request.formData();
+  const intent = String(form.get("intent") || "");
+  const id = String(form.get("id") || "");
+  let r;
+  if (intent === "create") {
+    let events = []; try { events = JSON.parse(String(form.get("events") || "[]")); } catch { events = []; }
+    r = await backendFetch(session.shop, "/my-store/webhooks", { method: "POST", body: { name: String(form.get("name") || ""), url: String(form.get("url") || ""), events, send_pii: String(form.get("send_pii")) === "1", preset: String(form.get("preset") || "custom") } });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not add the webhook." });
+    return json({ ok: true, message: "Webhook added. Copy the signing secret now: it is shown only once.", secret: r.data.destination?.secret, destination: r.data.destination, refresh: true });
+  }
+  if (intent === "rotate") {
+    r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(id)}/rotate`, { method: "POST" });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not rotate the secret." });
+    return json({ ok: true, message: "New signing secret. Update your platform now: the old one stopped working.", secret: r.data.destination?.secret, destination: r.data.destination, refresh: true });
+  }
+  if (intent === "test") {
+    r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not send the test." });
+    const d = r.data.delivery || {};
+    const okSent = Number(d.sent) > 0 && !Number(d.failed) && !Number(d.dead);
+    return json({ ok: okSent, message: okSent ? "Test event delivered (2xx from your endpoint)." : "Test event sent; your endpoint did not answer 2xx. Open Deliveries for the status and error.", refresh: true });
+  }
+  if (intent === "pause" || intent === "resume") {
+    r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(id)}`, { method: "PATCH", body: { status: intent === "pause" ? "paused" : "active" } });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not update the webhook." });
+    return json({ ok: true, message: intent === "pause" ? "Webhook paused." : "Webhook active again.", refresh: true });
+  }
+  if (intent === "delete") {
+    r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not delete the webhook." });
+    return json({ ok: true, message: "Webhook deleted.", refresh: true });
+  }
+  if (intent === "replay") {
+    r = await backendFetch(session.shop, `/my-store/webhooks/deliveries/${encodeURIComponent(id)}/replay`, { method: "POST" });
+    return json({ ok: !!(r.ok && r.data.success), message: r.ok && r.data.success ? "Delivery queued again." : r.data.error || "Could not replay." });
+  }
+  return json({ ok: false, message: "Unknown action." });
+};
+
+const ago = (iso) => { if (!iso) return "—"; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 48) return `${h} h ago`; return `${Math.round(h / 24)} d ago`; };
+
+export default function IntegrationsPage() {
+  const { destinations, events, storeId, inboundUrl, error } = useLoaderData();
+  const result = useActionData();
+  const submit = useSubmit();
+  const navigation = useNavigation();
+  const busy = navigation.state !== "idle";
+  const busyIntent = busy ? navigation.formData?.get("intent") : null;
+  const busyId = busy ? String(navigation.formData?.get("id") || "") : "";
+  const [adding, setAdding] = useState(destinations.length === 0);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [picked, setPicked] = useState(["lead.captured", "reward.claimed", "consent.changed", "lead.verified"]);
+  const [pii, setPii] = useState(true);
+  const [secretFor, setSecretFor] = useState(null);
+  const [open, setOpen] = useState(null);
+  const deliveries = useFetcher();
+  useEffect(() => { if (result?.secret) setSecretFor({ secret: result.secret, name: result.destination?.name }); }, [result]);
+  useEffect(() => { if (result?.refresh && result.ok && result.destination) { setAdding(false); setName(""); setUrl(""); } }, [result]);
+  const toggle = (ev) => setPicked((cur) => (cur.includes(ev) ? cur.filter((x) => x !== ev) : [...cur, ev]));
+  const create = () => submit({ intent: "create", name, url, events: JSON.stringify(picked), send_pii: pii ? "1" : "0", preset: /retner/i.test(url) ? "retner" : "custom" }, { method: "POST" });
+  const act = (intent, id) => submit({ intent, id: String(id) }, { method: "POST" });
+  const showDeliveries = (d) => { setOpen(d); deliveries.load(`/app/integrations?deliveries=${d.id}`); };
+  const rows = deliveries.data?.deliveries || [];
+
+  return (
+    <Page title="Integrations & webhooks" subtitle="Send new leads, consent changes and shopping intent to your WhatsApp, SMS or email platform the moment they happen." backAction={{ content: "Dashboard", url: "/app" }}
+      primaryAction={{ content: "Add webhook", onAction: () => setAdding(true), disabled: adding || destinations.length >= 10 }}>
+      <Layout>
+        <Layout.Section>
+          <BlockStack gap="300">
+            {error && <Banner tone="critical">{error}</Banner>}
+            {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
+            {secretFor && (
+              <Banner tone="info" title={`Signing secret for ${secretFor.name || "this webhook"}`} onDismiss={() => setSecretFor(null)}>
+                <p>Paste it in your platform. It is shown only now; rotate it later if you lose it.</p>
+                <Box paddingBlockStart="200"><code style={{ fontSize: 14, padding: "6px 10px", background: "#f6f6f7", borderRadius: 8 }}>{secretFor.secret}</code></Box>
+              </Banner>
+            )}
+          </BlockStack>
+        </Layout.Section>
+
+        {adding && (
+          <Layout.Section>
+            <Card>
+              <BlockStack gap="400">
+                <Text variant="headingMd" as="h2">New webhook destination</Text>
+                <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                  <TextField label="Name" value={name} onChange={setName} maxLength={60} autoComplete="off" placeholder="Retner WhatsApp" />
+                  <TextField label="Endpoint URL (https)" value={url} onChange={setUrl} autoComplete="off" placeholder="https://your-platform.com/webhooks/retner" />
+                </InlineGrid>
+                <Text variant="headingSm" as="h3">Events</Text>
+                <InlineGrid columns={{ xs: 1, md: 2 }} gap="200">
+                  {events.map((ev) => <Checkbox key={ev} label={<span><b>{ev}</b><br /><span style={{ color: "#6d7175", fontSize: 12 }}>{EVENT_HELP[ev] || ""}</span></span>} checked={picked.includes(ev)} onChange={() => toggle(ev)} />)}
+                </InlineGrid>
+                <Checkbox label="Include phone number and email in the payload" checked={pii} onChange={setPii} helpText="Only for channels the shopper agreed to. Turn off if the destination must not receive personal data." />
+                <InlineStack gap="200">
+                  <Button variant="primary" onClick={create} loading={busyIntent === "create"} disabled={!url || !picked.length}>Add webhook</Button>
+                  {destinations.length > 0 && <Button onClick={() => setAdding(false)}>Cancel</Button>}
+                </InlineStack>
+              </BlockStack>
+            </Card>
+          </Layout.Section>
+        )}
+
+        <Layout.Section>
+          <Card padding="0">
+            <IndexTable resourceName={{ singular: "webhook", plural: "webhooks" }} itemCount={destinations.length} selectable={false}
+              headings={[{ title: "Destination" }, { title: "Events" }, { title: "Status" }, { title: "Last delivery" }, { title: "Actions" }]}
+              emptyState={<Box padding="600"><Text alignment="center" tone="subdued">No webhooks yet. Add one to start sending leads to your messaging platform.</Text></Box>}>
+              {destinations.map((d, i) => (
+                <IndexTable.Row id={String(d.id)} key={d.id} position={i}>
+                  <IndexTable.Cell><Text fontWeight="semibold">{d.name}</Text><Text tone="subdued" variant="bodySm" breakWord>{d.url}</Text><Text tone="subdued" variant="bodySm">secret {d.secret}{d.send_pii ? " · sends phone/email" : " · no personal data"}</Text></IndexTable.Cell>
+                  <IndexTable.Cell><Text variant="bodySm">{(d.events || []).join(", ")}</Text></IndexTable.Cell>
+                  <IndexTable.Cell>{d.status === "active" ? <Badge tone="success">Active</Badge> : d.status === "paused" ? <Badge>Paused</Badge> : <Badge tone="critical">{d.status}</Badge>}{d.consecutive_failures ? <Text tone="critical" variant="bodySm">{d.consecutive_failures} failures in a row</Text> : null}</IndexTable.Cell>
+                  <IndexTable.Cell><Text variant="bodySm">{d.last_success_at ? `✓ ${ago(d.last_success_at)}` : "—"}{d.last_failure_at ? ` · ✕ ${ago(d.last_failure_at)}` : ""}</Text></IndexTable.Cell>
+                  <IndexTable.Cell>
+                    <InlineStack gap="100" wrap>
+                      <Button size="slim" onClick={() => act("test", d.id)} loading={busyIntent === "test" && busyId === String(d.id)}>Test</Button>
+                      <Button size="slim" onClick={() => showDeliveries(d)}>Deliveries</Button>
+                      <Button size="slim" onClick={() => act(d.status === "paused" ? "resume" : "pause", d.id)} loading={(busyIntent === "pause" || busyIntent === "resume") && busyId === String(d.id)}>{d.status === "paused" ? "Resume" : "Pause"}</Button>
+                      <Button size="slim" onClick={() => { if (window.confirm("Rotate the signing secret? The old one stops working immediately.")) act("rotate", d.id); }} loading={busyIntent === "rotate" && busyId === String(d.id)}>Rotate secret</Button>
+                      <Button size="slim" tone="critical" onClick={() => { if (window.confirm(`Delete ${d.name}?`)) act("delete", d.id); }} loading={busyIntent === "delete" && busyId === String(d.id)}>Delete</Button>
+                    </InlineStack>
+                  </IndexTable.Cell>
+                </IndexTable.Row>
+              ))}
+            </IndexTable>
+          </Card>
+        </Layout.Section>
+
+        <Layout.Section>
+          <InlineGrid columns={{ xs: 1, lg: 2 }} gap="400">
+            <Card>
+              <BlockStack gap="300">
+                <Text variant="headingMd" as="h2">How each request is signed</Text>
+                <Text variant="bodySm">Every event is a POST with JSON. Verify the signature with the destination's secret and reject anything older than 5 minutes. Retries carry the same event id.</Text>
+                <pre style={{ margin: 0, padding: 12, background: "#f6f6f7", borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflow: "auto" }}>{`Content-Type: application/json
+X-Retner-Event: lead.captured
+X-Retner-Event-Id: evt_…          (same across retries)
+X-Retner-Delivery: 123
+X-Retner-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + raw body)>
+
+Retries: 1 min, 5 min, 30 min, 2 h, 6 h, 24 h. 25 failures in a row pause the destination.`}</pre>
+              </BlockStack>
+            </Card>
+            <Card>
+              <BlockStack gap="300">
+                <Text variant="headingMd" as="h2">Inbound consent (double opt-in and STOP)</Text>
+                <Text variant="bodySm">When a shopper answers “Haan, bhejo” or sends STOP, your platform tells Retner. Sign with the same secret and scheme; the destination id is on each webhook above.</Text>
+                <pre style={{ margin: 0, padding: 12, background: "#f6f6f7", borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflow: "auto" }}>{`POST ${inboundUrl}
+X-Retner-Shop: ${storeId}
+X-Retner-Destination: <destination id>
+X-Retner-Signature: t=…,v1=…
+
+{ "phone": "+919876543210", "channels": ["whatsapp"],
+  "status": "granted" | "withdrawn",
+  "source": "whatsapp_double_opt_in", "text": "Haan, bhejo" }`}</pre>
+                <Divider />
+                <Text variant="bodySm">Shoppers can also stop messages themselves at <b>https://&lt;your store&gt;/apps/push/withdraw</b>, which emits consent.changed.</Text>
+              </BlockStack>
+            </Card>
+          </InlineGrid>
+        </Layout.Section>
+      </Layout>
+
+      <Modal open={!!open} onClose={() => setOpen(null)} title={open ? `Deliveries · ${open.name}` : "Deliveries"} secondaryActions={[{ content: "Close", onAction: () => setOpen(null) }]} large>
+        <Modal.Section>
+          {deliveries.state !== "idle" && !rows.length ? <Text tone="subdued">Loading…</Text> : !rows.length ? <Text tone="subdued">No deliveries yet. Send a test from the table.</Text> : (
+            <BlockStack gap="200">
+              {rows.map((r) => (
+                <InlineStack key={r.id} align="space-between" blockAlign="center" wrap>
+                  <BlockStack gap="050">
+                    <Text variant="bodySm"><b>{r.type}</b> · {r.status}{r.last_http_status ? ` · HTTP ${r.last_http_status}` : ""} · {r.attempts} attempt{r.attempts === 1 ? "" : "s"} · {ago(r.created_at)}</Text>
+                    {r.last_error ? <Text tone="critical" variant="bodySm">{r.last_error}</Text> : null}
+                  </BlockStack>
+                  {r.status !== "delivered" && <Button size="slim" onClick={() => act("replay", r.id)} loading={busyIntent === "replay" && busyId === String(r.id)}>Replay</Button>}
+                </InlineStack>
+              ))}
+            </BlockStack>
+          )}
+        </Modal.Section>
+      </Modal>
+    </Page>
+  );
+}

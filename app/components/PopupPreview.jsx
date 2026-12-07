@@ -62,6 +62,30 @@ ${scope} .rp-sheet .rp-later { border: 0; opacity: .55; padding: 6px; }
 ${scope} .rp-fine { display: none; font-size: 11.5px; opacity: .7; margin-top: 10px; }
 ${scope} .rp-sheet .rp-fine, ${scope} .rp-center .rp-fine { display: block; }
 ${scope} .rp-fine::before { content: "☑ "; }
+${scope} .rg-shade { position: absolute; inset: 0; background: rgba(40,32,28,.38); backdrop-filter: blur(6px); z-index: 4; }
+${scope} .rg-solid .rg-shade { background: var(--rg-accent); opacity: .94; backdrop-filter: none; }
+${scope} .rg-image .rg-shade { background-size: cover; background-position: center; backdrop-filter: none; }
+${scope} .rg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 330px; max-width: calc(100% - 24px); border-radius: 28px; background: rgba(140,128,120,.6); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,.35); box-shadow: 0 24px 60px rgba(0,0,0,.35); z-index: 5; font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; overflow: hidden; display: flex; flex-direction: column; color: #fff; }
+${scope} .rg.rg-store-font { font-family: inherit; }
+${scope} .rg-x { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border-radius: 13px; background: rgba(255,255,255,.35); color: #3b3236; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+${scope} .rg-top { padding: 28px 18px 14px; text-align: center; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+${scope} .rg-logo { height: 34px; max-width: 150px; object-fit: contain; display: block; }
+${scope} .rg-mono { width: 42px; height: 42px; border-radius: 12px; background: var(--rg-accent); color: var(--rg-on-accent); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; }
+${scope} .rg-title { margin: 14px 0 0; font-size: 23px; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; }
+${scope} .rg-msg { margin: 5px 0 0; font-size: 13px; opacity: .92; }
+${scope} .rg-card { margin: 0 8px 8px; background: #fff; color: #1e2430; border-radius: 20px; padding: 16px 14px 9px; display: flex; flex-direction: column; gap: 9px; text-align: center; }
+${scope} .rg-ct { font-size: 16px; font-weight: 700; }
+${scope} .rg-cm { font-size: 12px; color: #5e5458; margin-top: -5px; }
+${scope} .rg-field { display: flex; align-items: center; height: 40px; border: 1px solid #dcd6d9; border-radius: 11px; font-size: 12.5px; color: #a8a1a5; }
+${scope} .rg-field b { font-weight: 400; color: #1f1a1c; padding: 0 10px; border-right: 1px solid #dcd6d9; margin-right: 10px; }
+${scope} .rg-consent { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; color: #3b3236; text-align: left; }
+${scope} .rg-consent i { flex-shrink: 0; width: 12px; height: 12px; border: 1.5px solid #8a8186; border-radius: 3px; }
+${scope} .rg-btn { height: 40px; border-radius: 11px; background: var(--rg-accent); color: var(--rg-on-accent); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+${scope} .rg-foot { display: flex; justify-content: space-between; align-items: center; font-size: 9.5px; color: #8a8186; padding-top: 2px; }
+${scope} .rg-foot b { color: #1f1a1c; font-weight: 600; }
+${scope} .rg-wheel { display: block; margin: 10px auto 0; width: 140px; height: 140px; }
+${scope} .rg-scratch { margin: 12px auto 0; width: 190px; height: 86px; border-radius: 14px; background: linear-gradient(135deg,#b9b1b5,#8f868b); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12.5px; }
+${scope}.rp-mobile .rg { left: 8px; right: 8px; top: 8px; bottom: 8px; transform: none; width: auto; max-width: none; }
 `;
 }
 
@@ -74,7 +98,62 @@ export function onAccent(hex) {
   return lum > 0.6 ? "#111827" : "#ffffff";
 }
 
-export function PopupMarkup({ s, kind = "push", storeName = "Your store", storeLogo = "" }) {
+// Prize wheel drawn from the slice labels, alternating the brand colour and white.
+export function WheelSvg({ labels = [], accent = "#111111", className = "rg-wheel" }) {
+  const n = Math.max(2, labels.length), c = 100, r = 96, parts = [];
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2, am = (a0 + a1) / 2;
+    const dark = i % 2 === 0;
+    const tx = c + 60 * Math.cos(am), ty = c + 60 * Math.sin(am), deg = (am * 180) / Math.PI + 90;
+    parts.push(<path key={`p${i}`} d={`M${c} ${c} L${(c + r * Math.cos(a0)).toFixed(1)} ${(c + r * Math.sin(a0)).toFixed(1)} A${r} ${r} 0 0 1 ${(c + r * Math.cos(a1)).toFixed(1)} ${(c + r * Math.sin(a1)).toFixed(1)} Z`} fill={dark ? accent : "#ffffff"} />);
+    parts.push(<text key={`t${i}`} x={tx.toFixed(1)} y={ty.toFixed(1)} transform={`rotate(${deg.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)})`} textAnchor="middle" dominantBaseline="middle" fontSize="11" fontWeight="800" fill={dark ? onAccent(accent) : "#1f1a1c"}>{labels[i] || ""}</text>);
+  }
+  return <svg className={className} viewBox="0 0 200 200" aria-hidden="true">{parts}<circle cx="100" cy="100" r="96" fill="none" stroke="#fff" strokeWidth="4" /><circle cx="100" cy="100" r="16" fill="#fff" /><circle cx="100" cy="100" r="7" fill={accent} /><path d="M100 14 L92 0 L108 0 Z" fill="#fff" /></svg>;
+}
+
+export function rewardLabel(d) {
+  if (!d || !d.reward_type || d.reward_type === "none") return "Surprise offer";
+  if (d.reward_type === "percent") return `${d.reward_value}% OFF`;
+  if (d.reward_type === "fixed") return `${(d.country || "IN") === "IN" ? "₹" : ""}${d.reward_value} OFF`;
+  if (d.reward_type === "free_shipping") return "FREE SHIPPING";
+  return "FREE GIFT";
+}
+
+// Lead popup v3 "glass" shell: blurred page, brand logo, headline, game, white card.
+export function GlassMarkup({ s, brand = {}, storeName = "Your store", storeLogo = "" }) {
+  const accent = brand.accent || s.accent || "#111111";
+  const logo = s.logo_url || brand.logo_url || storeLogo;
+  const style = { "--rg-accent": accent, "--rg-on-accent": onAccent(accent) };
+  const cc = { IN: "+91", US: "+1", GB: "+44", AE: "+971", SG: "+65", AU: "+61" }[s.country || "IN"] || "+91";
+  const initials = String(storeName || "S").trim().split(/\s+/).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("");
+  const bg = brand.bg_style === "solid" ? "rg-solid" : brand.bg_style === "image" && brand.bg_image_url ? "rg-image" : "";
+  return (
+    <div className={bg} style={style}>
+      <div className="rg-shade" style={bg === "rg-image" ? { backgroundImage: `url("${brand.bg_image_url}")` } : undefined} />
+      <div className={`rg${brand.font === "store" ? " rg-store-font" : ""}`} role="dialog">
+        <span className="rg-x">✕</span>
+        <div className="rg-top">
+          {logo ? <img className="rg-logo" src={logo} alt="" /> : <span className="rg-mono">{initials}</span>}
+          <p className="rg-title">{s.title}</p>
+          {s.message ? <p className="rg-msg">{s.message}</p> : null}
+          {s.game === "spin" ? <WheelSvg labels={(s.prizes || []).map((p) => p.label)} accent={accent} /> : null}
+          {s.game === "scratch" ? <div className="rg-scratch">Scratch to reveal · {rewardLabel(s)}</div> : null}
+        </div>
+        <div className="rg-card">
+          {s.card_title ? <div className="rg-ct">{s.card_title}</div> : null}
+          {s.card_message ? <div className="rg-cm">{s.card_message}</div> : null}
+          <div className="rg-field"><b>{s.collect === "email" ? "@" : cc}</b>{s.collect === "email" ? "you@email.com" : s.collect === "either" ? "Phone number or email" : "Phone number"}</div>
+          {s.consent_text ? <div className="rg-consent"><i /><span>{s.consent_text}</span></div> : null}
+          <div className="rg-btn">{s.button_text}</div>
+          <div className="rg-foot"><span>T&amp;C | Privacy</span>{s.show_brand ? <b>🛡 Secured by Retner</b> : <span />}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PopupMarkup({ s, kind = "push", storeName = "Your store", storeLogo = "", brand = null }) {
+  if (kind === "lead" && s.layout === "glass") return <GlassMarkup s={s} brand={brand || {}} storeName={storeName} storeLogo={storeLogo} />;
   const logo = s.logo_url || storeLogo || LOGO_FALLBACK;
   const style = { "--rp-accent": s.accent, "--rp-bg": s.bg, "--rp-text": s.text, "--rp-radius": `${s.radius}px`, "--rp-on-accent": onAccent(s.accent) };
   const cls = `rp rp-${s.layout}${s.position === "left" ? " rp-left" : ""}`;
@@ -132,7 +211,7 @@ const MOBILE_CSS = `
 .rp-scope.rp-mobile .rp-sheet .rp-body { padding-bottom: 26px; }
 `;
 
-export default function PopupPreview({ settings, kind = "push", storeName, storeLogo, url = "yourstore.com", height = 300, mobile = false }) {
+export default function PopupPreview({ settings, kind = "push", storeName, storeLogo, url = "yourstore.com", height = 300, mobile = false, brand = null }) {
   const css = useMemo(() => popupCss(".rp-scope") + MOBILE_CSS, []);
   const frame = mobile
     ? { width: 300, margin: "0 auto", borderRadius: 28, border: "8px solid #111827" }
@@ -153,7 +232,7 @@ export default function PopupPreview({ settings, kind = "push", storeName, store
             {[0, 1, 2, 3].map((i) => <div key={i} style={{ height: mobile ? 120 : 90, background: "#e5e7eb", borderRadius: 10 }} />)}
           </div>
         </div>
-        <PopupMarkup s={settings} kind={kind} storeName={storeName} storeLogo={storeLogo} />
+        <PopupMarkup s={settings} kind={kind} storeName={storeName} storeLogo={storeLogo} brand={brand} />
       </div>
     </div>
   );
