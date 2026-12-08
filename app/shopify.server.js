@@ -6,7 +6,7 @@ import {
   BillingReplacementBehavior,
   shopifyApp,
 } from "@shopify/shopify-app-remix/server";
-import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
+import { SessionStorage } from "./session-storage.server";
 import prisma from "./db.server";
 
 // Paid plans, charged through Shopify Billing. Prices and allowances are the
@@ -38,7 +38,7 @@ const shopify = shopifyApp({
   scopes: [],
   appUrl: process.env.SHOPIFY_APP_URL || "",
   authPathPrefix: "/auth",
-  sessionStorage: new PrismaSessionStorage(prisma),
+  sessionStorage: new SessionStorage(prisma),
   distribution: AppDistribution.AppStore,
   future: {
     unstable_newEmbeddedAuthStrategy: true,
