@@ -1,0 +1,53 @@
+# Retner SmartPush - self-hosted stack.
+#
+#   cp .env.docker.example .env    # fill in the values
+#   docker compose up -d --build
+#
+# The database is NOT part of this stack on purpose: the app shares the Retner
+# backend's database (Postgres via DATABASE_URL, or MongoDB via MONGODB_URI with
+# DB_BACKEND=mongo). That database holds tables the app reads but does not
+# create, so an empty local database would not work.
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        # Picks the Prisma schema compiled into the image (postgres | mongo).
+        DB_BACKEND: ${DB_BACKEND:-postgres}
+    image: retner-smart-push:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_BACKEND: ${DB_BACKEND:-postgres}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  # Replaces the Vercel cron in vercel.json: calls /cron/rewards every 10 minutes
+  # so pending unique coupon codes get created in Shopify.
+  # Leave it off (docker compose up -d app) if Vercel still runs the same cron.
+  cron:
+    image: curlimages/curl:8.11.1
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?CRON_SECRET must be set in .env}
+      CRON_INTERVAL: ${CRON_INTERVAL:-600}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl -fsS -m 120 -H "Authorization: Bearer $$CRON_SECRET" http://app:3000/cron/rewards || echo "cron/rewards failed"
+          echo
+          sleep "$$CRON_INTERVAL"
+        done

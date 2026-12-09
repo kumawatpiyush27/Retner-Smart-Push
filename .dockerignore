@@ -1,3 +1,16 @@
 .cache
 build
 node_modules
+**/node_modules
+extensions/*/dist
+.git
+.vscode
+.shopify
+.vercel
+.env
+.env.*
+!.env.docker.example
+Dockerfile
+docker-compose.yml
+build_output.txt
+test
