@@ -1,8 +1,17 @@
+# syntax=docker/dockerfile:1
 # Retner SmartPush - Shopify app (Remix + Vite), self-hosted image.
 #
 # Build:  docker build --build-arg DB_BACKEND=postgres -t retner-smart-push .
 #         (DB_BACKEND=mongo generates the Prisma client from prisma/schema.mongo.prisma)
 # Run:    see docker-compose.yml; runtime config comes from environment variables.
+#
+# Build speed:
+# - npm downloads live in a BuildKit cache mount (/root/.npm) that survives
+#   between builds, so a changed lockfile only downloads what changed.
+# - Dependencies are installed ONCE (build stage), pruned to production, and
+#   copied into the runtime image; no second `npm ci`.
+# - The install layer depends only on package*.json, so edits to code or to
+#   prisma/ don't trigger a reinstall.
 
 ARG NODE_VERSION=22
 
@@ -14,19 +23,27 @@ WORKDIR /app
 ARG DB_BACKEND=postgres
 ENV DB_BACKEND=${DB_BACKEND}
 
-# Manifests first so the dependency layer is cached. The extensions/* workspace
-# manifest is needed by `npm ci`, and the postinstall hook runs
-# scripts/prisma-generate.mjs against prisma/*.prisma.
+# Manifests only (the extensions/* workspace manifest is needed by `npm ci`).
 COPY package.json package-lock.json .npmrc ./
 COPY extensions/retner-pixel/package.json extensions/retner-pixel/package.json
-COPY scripts/prisma-generate.mjs scripts/prisma-generate.mjs
-COPY prisma prisma
 
 # Dev dependencies are needed here: `remix vite:build` needs vite.
-RUN npm ci && npm cache clean --force
+# --ignore-scripts skips the postinstall (prisma generate), run separately below.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+
+# Prisma client for DB_BACKEND (fetches the engines the skipped scripts would have).
+COPY scripts/prisma-generate.mjs scripts/prisma-generate.mjs
+COPY prisma prisma
+RUN node scripts/prisma-generate.mjs
 
 COPY . .
 RUN npm run build
+
+# Drop dev dependencies, then regenerate the Prisma client so it is certainly
+# present in the pruned node_modules (takes a few seconds).
+RUN npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+ && node scripts/prisma-generate.mjs
 
 # ---------------------------------------------------------------- runtime
 FROM node:${NODE_VERSION}-alpine AS runtime
@@ -39,15 +56,9 @@ ENV NODE_ENV=production \
     PORT=3000
 
 COPY package.json package-lock.json .npmrc ./
-COPY extensions/retner-pixel/package.json extensions/retner-pixel/package.json
 COPY scripts scripts
 COPY prisma prisma
-
-# Production dependencies only, then generate the Prisma client for DB_BACKEND.
-RUN npm ci --omit=dev --ignore-scripts \
- && node scripts/prisma-generate.mjs \
- && npm cache clean --force
-
+COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/build ./build
 
 USER node
