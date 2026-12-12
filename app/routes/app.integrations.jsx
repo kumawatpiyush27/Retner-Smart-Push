@@ -9,9 +9,9 @@ import {
   Page, Layout, Card, Text, BlockStack, InlineStack, InlineGrid, Box, Badge, Button, Banner, TextField, Checkbox, Divider, Modal, IndexTable,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
-import { backendFetch } from "../backend.server";
+import { backendFetch, backendUrl } from "../backend.server";
 
-const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+const BACKEND_URL = backendUrl();
 
 const EVENT_HELP = {
   "lead.captured": "A shopper submitted the lead popup (phone/email, consent, reward).",

@@ -9,7 +9,7 @@ embedded = true
 automatically_update_urls_on_dev = true
 
 [webhooks]
-api_version = "2025-10"
+api_version = "2026-10"
 
   [[webhooks.subscriptions]]
   topics = [ "app/scopes_update" ]
@@ -23,10 +23,26 @@ api_version = "2025-10"
   topics = [ "app_subscriptions/update" ]
   uri = "/webhooks/app/subscriptions_update"
 
+  # Mandatory privacy webhooks, handled by the Retner backend (shared database).
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request" ]
+  uri = "https://push-retner.vercel.app/webhooks/shopify/data/customer"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/redact" ]
+  uri = "https://push-retner.vercel.app/webhooks/shopify/redact/customer"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "shop/redact" ]
+  uri = "https://push-retner.vercel.app/webhooks/shopify/redact/shop"
+
+  # orders/create and checkouts/create|update are subscribed per shop once the
+  # merchant grants the optional read_orders scope (app/order-detection.server.js).
+
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = ""
-optional_scopes = [ "write_pixels", "read_customer_events", "write_discounts" ]
+optional_scopes = [ "write_pixels", "read_customer_events", "write_discounts", "read_orders" ]
 use_legacy_install_flow = false
 
 [auth]

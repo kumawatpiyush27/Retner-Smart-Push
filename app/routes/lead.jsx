@@ -13,9 +13,17 @@ const clean = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f
 
 function clientIp(request) {
   const h = request.headers;
-  const raw = h.get("x-shopify-client-ip") || h.get("cf-connecting-ip") || h.get("x-real-ip") || (h.get("x-forwarded-for") || "").split(",")[0];
+  // Requests come through Shopify's app proxy and then nginx on AWS. x-real-ip
+  // (set by nginx) is Shopify's proxy server, shared by every shopper, so it is
+  // never used: a per-IP limit on it would block real leads on a busy store.
+  // The shopper's address is the first X-Forwarded-For entry. No IP => the
+  // backend skips the per-IP limit and keeps the per-phone and per-store ones.
+  const raw = h.get("x-shopify-client-ip") || (h.get("x-forwarded-for") || "").split(",")[0];
   return clean(raw, 64);
 }
+
+// Visitor id from the storefront script (retner-events.js); links the lead to their browsing.
+const VID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const action = async ({ request }) => {
   if (request.method === "OPTIONS") return preflight(request);
@@ -27,20 +35,25 @@ export const action = async ({ request }) => {
   const body = {
     phone: clean(data.phone, 30), email: clean(data.email, 200), name: clean(data.name, 80),
     consent: data.consent === true || data.consent === "true", endpoint: clean(data.endpoint, 500),
-    customer_id: clean(data.customer_id, 40), country: clean(data.country, 2), page: clean(data.page, 300),
+    // Only Shopify's signed logged_in_customer_id (headless storefronts cannot prove who is logged in).
+    customer_id: proxy.headless ? undefined : proxy.customerId || undefined, country: clean(data.country, 2), page: clean(data.page, 300),
+    vid: VID_RE.test(data.vid || "") ? data.vid : undefined,
     client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300), event_ts: new Date().toISOString(),
   };
   if (!body.phone && !body.email) return cors(proxy, json({ success: false, error: "Enter a phone number or email." }, { status: 400 }));
   const r = await backendFetch(proxy.shop, "/my-store/lead", { method: "POST", body });
   if (!r.ok || !r.data.success) return cors(proxy, json({ success: false, error: r.data.error || "Could not save" }, { status: r.ok ? 200 : r.status || 500 }));
-  const reward = r.data.reward || null;
+  let reward = r.data.reward || null;
+  // A code given earlier is never shown again here: anyone could type that phone
+  // number and read the code. The shopper already has it (message / earlier popup).
+  if (reward && reward.reused) reward = { reused: true, label: reward.label || null, prize_index: reward.prize_index };
   // A fresh unique code is only usable at checkout once it exists in Shopify: do that
   // now (bounded), the cron catches anything that did not make it.
-  if (reward && reward.code && !reward.reused) {
+  if (reward && reward.code) {
     await Promise.race([
       syncPendingRewards(proxy.shop).catch((e) => console.error("Reward sync after lead failed:", e.message)),
       new Promise((resolve) => setTimeout(resolve, 8000)),
     ]);
   }
-  return cors(proxy, json({ success: true, contact_id: r.data.contact_id, consented: r.data.consented || [], reward }, { headers: { "Cache-Control": "no-store" } }));
+  return cors(proxy, json({ success: true, consented: r.data.consented || [], reward }, { headers: { "Cache-Control": "no-store" } }));
 };

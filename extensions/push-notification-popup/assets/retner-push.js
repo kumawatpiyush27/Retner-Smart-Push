@@ -279,8 +279,9 @@
             if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
                 return { success: false, message: 'Notifications not supported' };
             }
+            track('push_prompted', {});
             var permission = await Notification.requestPermission();
-            if (permission !== 'granted') throw new Error('Permission blocked by user');
+            if (permission !== 'granted') { track('push_prompted', { result: permission }); throw new Error('Permission blocked by user'); }
 
             var registration = await navigator.serviceWorker.register(PROXY + '/sw.js', { scope: SW_SCOPE });
             var worker = registration.installing || registration.waiting || registration.active;
@@ -325,7 +326,10 @@
             store('retnerEndpoint', json.endpoint);
             store('retnerStoreId', shopHandle());
             store('pushNotificationSubscribed', 'true');
+            track('push_subscribed', {});
             store('retnerCartSig', null);
+            var vid = visitorId();
+            if (vid) post('/identify', { endpoint: json.endpoint, vid: vid, customerId: readCustomerId() || undefined });
             syncCart(true);
             trackProductView();
             return { success: true };
@@ -355,21 +359,34 @@
         });
     }
 
-    // A logged-in shopper on a subscribed device: tell the backend once a day
-    // so all of this person's devices join one contact.
+    // Visitor id from retner-events.js (null until the shopper allows analytics).
+    function visitorId() {
+        try { return (window.RetnerEvents && window.RetnerEvents.vid()) || null; } catch (e) { return null; }
+    }
+    // Push steps on the visitor timeline (retner-events.js drops them without analytics consent).
+    function track(type, props) {
+        try { if (window.RetnerEvents) window.RetnerEvents.track(type, props || {}); } catch (e) {}
+    }
+
+    // Once a day: a logged-in shopper (Shopify signs who it is through the app
+    // proxy) joins this device and its browsing to their contact; a push
+    // subscriber's browser joins its browsing to the subscriber.
     function identifyCustomer() {
-        var cid = readCustomerId();
-        if (!cid) return;
-        var key = 'retnerIdentified:' + cid, today = new Date().toISOString().slice(0, 10);
+        var cid = readCustomerId(), vid = visitorId();
+        if (!cid && !vid) return;
+        var key = 'retnerIdentified:' + (cid || '') + ':' + (vid || ''), today = new Date().toISOString().slice(0, 10);
         try { if (localStorage.getItem(key) === today) return; } catch (e) {}
         getEndpoint().then(function (endpoint) {
-            if (!endpoint) return;
-            return post('/identify', { endpoint: endpoint, customerId: cid }).then(function () { try { localStorage.setItem(key, today); } catch (e) {} });
+            if (!(cid && (endpoint || vid)) && !(endpoint && vid)) return;
+            return post('/identify', { endpoint: endpoint || undefined, customerId: cid || undefined, vid: vid || undefined })
+                .then(function (r) { if (r && r.ok) try { localStorage.setItem(key, today); } catch (e) {} });
         });
     }
 
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { start(); identifyCustomer(); });
-    else { start(); identifyCustomer(); }
+    // retner-events.js learns about consent a moment after the page loads.
+    function startAll() { start(); setTimeout(identifyCustomer, 3000); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startAll);
+    else startAll();
 
     window.PushNotifications = {
         subscribe: subscribeToPushNotifications,

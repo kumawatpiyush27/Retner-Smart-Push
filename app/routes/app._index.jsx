@@ -3,7 +3,7 @@ import { useLoaderData, useSubmit, useActionData, useNavigation, useRevalidator,
 import { json } from "@remix-run/node";
 import { db } from "../db.server";
 import { TitleBar } from "@shopify/app-bridge-react";
-import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
+import { backendFetch, backendUpload, backendUrl, dashboardUrl } from "../backend.server";
 import PlanPrompts, { trialText, LOGO_PLACEHOLDER } from "../components/PlanPrompts";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 import { PhoneNotification, ThemeToggleMock, BrowserFrame, BrowserPromptPreview, ValueProps, SetupTime, DoneArt } from "../components/WizardArt";
@@ -164,7 +164,7 @@ export const loader = async ({ request }) => {
     else if (t.cta_view) { href = dashboardUrl(session.shop, t.cta_view); external = true; }
     return [t.id, { href, external }];
   }));
-  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, shopHandle, automationData, entitlements, wizard, ideas, ideaLinks };
+  return { shopName: shop.name, shopDomain: session.shop, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, adminUrl: `${backendUrl()}/store-admin`, tourUrl, shopHandle, automationData, entitlements, wizard, ideas, ideaLinks };
 };
 
 export const action = async ({ request }) => {
@@ -219,7 +219,7 @@ export const action = async ({ request }) => {
 };
 
 export default function Index() {
-  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, tourUrl, automationData, entitlements, wizard, ideas, ideaLinks } = useLoaderData();
+  const { shopDomain, themeUrl, storefront, isOnboarded, savedLogo, stats, statsLoaded, ssoUrl, adminUrl, tourUrl, automationData, entitlements, wizard, ideas, ideaLinks } = useLoaderData();
   const result = useActionData();
   const tipFetcher = useFetcher();
   const [wanted, setWanted] = useState({});
@@ -253,7 +253,7 @@ export default function Index() {
 
   const openDashboard = () => {
     if (ssoUrl) window.open(ssoUrl, '_blank');
-    else window.open('https://push-retner.vercel.app/store-admin', '_blank');
+    else window.open(adminUrl, '_blank');
   };
 
   const openAutomations = () => window.location.href = '/app/additional';

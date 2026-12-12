@@ -16,7 +16,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
-import { PIXEL_SCOPES, disableOrderDetection, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
+import { ALL_SCOPES, disableOrderDetection, markOrderDetectionPending, syncOrderDetection } from "../order-detection.server";
 import { storefrontStatus, themeEditorUrl } from "../storefront-status.server";
 import { prismaDb } from "../tracking.server";
 import prisma from "../db.server";
@@ -65,7 +65,7 @@ export const action = async ({ request }) => {
   if (form.get("intent") === "enable_order_detection") {
     await markOrderDetectionPending(storeId);
     // Sends the merchant to Shopify's permission screen if not granted yet.
-    await scopes.request(PIXEL_SCOPES);
+    await scopes.request(ALL_SCOPES);
     const status = await syncOrderDetection({ admin, scopes, storeId, enable: true });
     return json(status.active
       ? { ok: true, message: "Instant order detection is on. Cart reminders now stop as soon as someone places an order." }
@@ -151,8 +151,22 @@ export default function AutomationsPage() {
                   <Text tone="subdued">
                     Adds Retner's checkout pixel so we know the moment a subscriber places an order.
                   </Text>
+                  {orderDetection?.active && !orderDetection?.orders?.active && (
+                    <Text tone="critical">
+                      {orderDetection?.orders?.needsApproval
+                        ? orderDetection.orders.error
+                        : orderDetection?.orders?.granted
+                        ? `Order updates could not be set up${orderDetection.orders.error ? ` (${orderDetection.orders.error})` : ""}. Reload this page to try again.`
+                        : "One more permission is needed: allow order access so buyers stop getting reminders and checkouts link to shoppers."}
+                    </Text>
+                  )}
                 </BlockStack>
-                {orderDetection?.active ? (
+                {orderDetection?.active && !orderDetection?.orders?.active ? (
+                  <Button variant="primary" loading={enablingOrders}
+                    onClick={() => submit({ intent: "enable_order_detection" }, { method: "POST" })}>
+                    Allow order access
+                  </Button>
+                ) : orderDetection?.active ? (
                   <Button tone="critical" loading={disablingOrders}
                     onClick={() => submit({ intent: "disable_order_detection" }, { method: "POST" })}>
                     Turn off
@@ -167,7 +181,7 @@ export default function AutomationsPage() {
               <List>
                 <List.Item>Cart reminders stop immediately after a purchase, so buyers are never reminded about items they already bought.</List.Item>
                 <List.Item>Enables the order thank-you notification and shows the revenue your notifications brought back.</List.Item>
-                <List.Item>Shopify will ask you to allow two permissions: "web pixels" and "customer events". No customer names, emails or addresses are collected.</List.Item>
+                <List.Item>Shopify will ask you to allow "web pixels", "customer events" and "orders". The pixel sends no names, emails or addresses; order access lets Retner see orders and checkouts so it can stop reminders for buyers and link a checkout to the shopper's browsing.</List.Item>
                 <List.Item>You can turn it off any time. Orders from GoKwik checkout are still noticed by the storefront script while it is off.</List.Item>
               </List>
             </BlockStack>

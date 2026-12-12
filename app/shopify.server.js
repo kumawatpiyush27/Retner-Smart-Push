@@ -30,7 +30,7 @@ const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
   billing,
   apiSecretKey: process.env.SHOPIFY_API_SECRET || "",
-  apiVersion: ApiVersion.January25,
+  apiVersion: ApiVersion.October26,
   // Required scopes are managed by Shopify from shopify.app.toml (currently
   // none). Keep this in sync with the toml: it is sent as `scope` when we ask
   // a merchant for optional scopes (e.g. order detection), so a stale env value
@@ -52,7 +52,7 @@ const shopify = shopifyApp({
 });
 
 export default shopify;
-export const apiVersion = ApiVersion.January25;
+export const apiVersion = ApiVersion.October26;
 export const addDocumentResponseHeaders = shopify.addDocumentResponseHeaders;
 export const authenticate = shopify.authenticate;
 export const unauthenticated = shopify.unauthenticated;

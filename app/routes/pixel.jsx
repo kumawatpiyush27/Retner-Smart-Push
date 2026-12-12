@@ -1,10 +1,12 @@
 // POST https://retner-smart-push.vercel.app/pixel
-// Receives checkout_completed events from the Retner web pixel
+// Receives checkout_completed events (orders) and checkout steps (event "visitor")
+// from the Retner web pixel
 // (extensions/retner-pixel). The pixel runs in Shopify's sandbox and sends a
 // plain-text JSON body (no CORS preflight).
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
-import { ingestOrder, prismaDb } from "../tracking.server";
+import { ingestOrder, relayVisitorEvents, prismaDb } from "../tracking.server";
+import { backendFetch } from "../backend.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +27,10 @@ export const action = async ({ request }) => {
   try { body = JSON.parse(text); } catch { return json({ ok: false }, { status: 400, headers: CORS }); }
 
   try {
-    const result = await ingestOrder(prismaDb(prisma), body);
+    // Checkout steps for the visitor timeline go to the backend; orders stay here.
+    const result = body && body.event === "visitor"
+      ? await relayVisitorEvents(prismaDb(prisma), body, (shop, b) => backendFetch(shop, "/my-store/track", { method: "POST", body: b }))
+      : await ingestOrder(prismaDb(prisma), body);
     return json({ ok: result.ok }, { status: result.status, headers: CORS });
   } catch (e) {
     console.error("Pixel order error:", e.message);

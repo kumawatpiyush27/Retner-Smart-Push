@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 # Retner SmartPush - Shopify app (Remix + Vite), self-hosted image.
 #
-# Build:  docker build --build-arg DB_BACKEND=postgres -t retner-smart-push .
-#         (DB_BACKEND=mongo generates the Prisma client from prisma/schema.mongo.prisma)
+# Build:  docker build -t retner-smart-push .   (production: MongoDB Atlas)
+#         Prisma client comes from prisma/schema.mongo.prisma; pass
+#         --build-arg DB_BACKEND=postgres only for the old Postgres setup.
 # Run:    see docker-compose.yml; runtime config comes from environment variables.
 #
 # Build speed:
@@ -20,7 +21,7 @@ FROM node:${NODE_VERSION}-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
 
-ARG DB_BACKEND=postgres
+ARG DB_BACKEND=mongo
 ENV DB_BACKEND=${DB_BACKEND}
 
 # Manifests only (the extensions/* workspace manifest is needed by `npm ci`).
@@ -50,7 +51,7 @@ FROM node:${NODE_VERSION}-alpine AS runtime
 RUN apk add --no-cache openssl
 WORKDIR /app
 
-ARG DB_BACKEND=postgres
+ARG DB_BACKEND=mongo
 ENV NODE_ENV=production \
     DB_BACKEND=${DB_BACKEND} \
     PORT=3000

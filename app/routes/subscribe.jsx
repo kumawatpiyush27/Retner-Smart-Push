@@ -4,7 +4,7 @@ import { json } from "@remix-run/node";
 import { db } from "../db.server";
 import { verifyStorefront, cors, preflight } from "../headless.server";
 import { isValidPushEndpoint, normalizeCartToken } from "../tracking.server";
-import { appToken } from "../backend.server";
+import { appToken, backendUrl } from "../backend.server";
 
 export const loader = async () => {
     return json({ status: "Active", method: "POST required" });
@@ -52,7 +52,8 @@ export const action = async ({ request }) => {
                 clean(data.storeName, 200),
                 storeDomain,
                 normalizeCartToken(data.cartToken),
-                clean(data.customerId, 40),
+                // Only Shopify's signed logged_in_customer_id; a body value could be anyone's id.
+                proxy.headless ? null : proxy.customerId || null,
             ]
         );
         const isNewSubscriber = !!(rows[0] && rows[0].inserted);
@@ -60,7 +61,7 @@ export const action = async ({ request }) => {
         // Welcome notification only for brand-new subscribers.
         if (isNewSubscriber) {
             try {
-                await fetch("https://push-retner.vercel.app/api/trigger-welcome", {
+                await fetch(`${backendUrl()}/api/trigger-welcome`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json", Authorization: `Bearer ${appToken(proxy.shop)}` },
                     body: JSON.stringify({

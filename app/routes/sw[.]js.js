@@ -1,5 +1,7 @@
 // Service worker for shoppers, served at https://<shop>/apps/push/sw.js
 // Keep in sync with backend/sw-source.js (same code, generated from it).
+// The backend address inside it is swapped for RETNER_BACKEND_URL when served.
+import { backendUrl } from "../backend.server";
 const SERVICE_WORKER_SOURCE = String.raw`/* Retner SmartPush service worker v3 */
 var DEFAULT_ICON = 'https://push-retner.vercel.app/logo.png';
 
@@ -66,7 +68,7 @@ self.addEventListener('notificationclick', function (event) {
 `;
 
 export const loader = () => {
-    return new Response(SERVICE_WORKER_SOURCE, {
+    return new Response(SERVICE_WORKER_SOURCE.split("https://push-retner.vercel.app").join(backendUrl()), {
         headers: {
             "Content-Type": "application/javascript",
             "Service-Worker-Allowed": "/",
