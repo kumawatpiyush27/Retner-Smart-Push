@@ -15,11 +15,11 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: 3001
     ports:
-      - "127.0.0.1:${APP_PORT:-3000}:3000"
+      - "127.0.0.1:${APP_PORT:-3001}:3001"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3001/"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -41,7 +41,7 @@ services:
     command:
       - |
         while true; do
-          curl -fsS -m 120 -H "Authorization: Bearer $$CRON_SECRET" http://app:3000/cron/rewards || echo "cron/rewards failed"
+          curl -fsS -m 120 -H "Authorization: Bearer $$CRON_SECRET" http://app:3001/cron/rewards || echo "cron/rewards failed"
           echo
           sleep "$$CRON_INTERVAL"
         done
