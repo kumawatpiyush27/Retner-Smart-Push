@@ -10,20 +10,16 @@
 
 services:
   app:
-    build:
-      context: .
-      args:
-        DB_BACKEND: mongo
-    image: retner-smart-push:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/push/app:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: .env
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: 3002
     ports:
-      - "127.0.0.1:${APP_PORT:-3000}:3000"
+      - "127.0.0.1:${APP_PORT:-3002}:3002"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3002/"]
       interval: 30s
       timeout: 5s
       retries: 3
