@@ -15,11 +15,11 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      PORT: 3002
+      PORT: 3000
     ports:
-      - "127.0.0.1:${APP_PORT:-3002}:3002"
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3002/"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
       interval: 30s
       timeout: 5s
       retries: 3
