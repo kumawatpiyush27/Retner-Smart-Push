@@ -10,11 +10,7 @@
 
 services:
   app:
-    build:
-      context: .
-      args:
-        DB_BACKEND: mongo
-    image: retner-smart-push:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/push/app:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: .env
     environment:
