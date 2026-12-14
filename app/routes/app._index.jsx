@@ -313,7 +313,7 @@ export default function Index() {
           {/* ── KPI CARDS ── */}
           <Layout>
             <Layout.Section>
-              <Text variant="headingLg">Homepage</Text>
+              <Text variant="headingLg">Overview</Text>
               <Box paddingBlockStart="400">
                 <InlineGrid columns={{ xs: 1, sm: 2, md: 4 }} gap="400">
                   <Card>
