@@ -2,7 +2,7 @@
 
 client_id = "d5c35985fb2e26a210f931c4b6a92c87"
 name = "Retner SmartPush Live"
-application_url = "https://retner-smart-push.vercel.app"
+application_url = "https://smartpush.thebotmode.com"
 embedded = true
 
 [build]
@@ -12,29 +12,29 @@ automatically_update_urls_on_dev = true
 api_version = "2026-10"
 
   [[webhooks.subscriptions]]
+  uri = "https://smartpush.thebotmode.com/webhooks/app/scopes_update"
   topics = [ "app/scopes_update" ]
-  uri = "/webhooks/app/scopes_update"
 
   [[webhooks.subscriptions]]
-  topics = [ "app/uninstalled" ]
-  uri = "/webhooks/app/uninstalled"
-
-  [[webhooks.subscriptions]]
+  uri = "https://smartpush.thebotmode.com/webhooks/app/subscriptions_update"
   topics = [ "app_subscriptions/update" ]
-  uri = "/webhooks/app/subscriptions_update"
+
+  [[webhooks.subscriptions]]
+  uri = "https://smartpush.thebotmode.com/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
 
   # Mandatory privacy webhooks, handled by the Retner backend (shared database).
   [[webhooks.subscriptions]]
   compliance_topics = [ "customers/data_request" ]
-  uri = "https://push-retner.vercel.app/webhooks/shopify/data/customer"
+  uri = "https://push.retner.ai/webhooks/shopify/data/customer"
 
   [[webhooks.subscriptions]]
   compliance_topics = [ "customers/redact" ]
-  uri = "https://push-retner.vercel.app/webhooks/shopify/redact/customer"
+  uri = "https://push.retner.ai/webhooks/shopify/redact/customer"
 
   [[webhooks.subscriptions]]
   compliance_topics = [ "shop/redact" ]
-  uri = "https://push-retner.vercel.app/webhooks/shopify/redact/shop"
+  uri = "https://push.retner.ai/webhooks/shopify/redact/shop"
 
   # orders/create and checkouts/create|update are subscribed per shop once the
   # merchant grants the optional read_orders scope (app/order-detection.server.js).
@@ -46,9 +46,24 @@ optional_scopes = [ "write_pixels", "read_customer_events", "write_discounts", "
 use_legacy_install_flow = false
 
 [auth]
-redirect_urls = [ "https://retner-smart-push.vercel.app/auth/callback", "https://retner-smart-push.vercel.app/auth/shopify/callback", "https://retner-smart-push.vercel.app/api/auth/callback" ]
+redirect_urls = [
+  "https://smartpush.thebotmode.com/auth/callback",
+  "https://smartpush.thebotmode.com/auth/shopify/callback",
+  "https://smartpush.thebotmode.com/api/auth/callback"
+]
 
 [app_proxy]
-url = "https://retner-smart-push.vercel.app"
+url = "https://smartpush.thebotmode.com"
 subpath = "push"
 prefix = "apps"
+
+[network_access]
+allowed_sources = [
+  "https://push-retner.vercel.app",
+  "https://app.retner.ai",
+  "https://intent.thebotmode.com",
+  "wss://intent.thebotmode.com",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+  "https://push.retner.ai"
+]
