@@ -325,7 +325,7 @@ async function recordOrder(db, { storeId, endpoint, source, orderId, cartToken, 
   return { ok: true, status: 201 };
 }
 
-// From the web pixel. Returns { ok, status }.
+// From the web pixel (unsigned). Returns { ok, status }.
 export async function ingestOrder(db, body) {
   const ev = validateOrderEvent(body);
   if (!ev) return { ok: false, status: 400 };
@@ -347,7 +347,15 @@ export async function ingestOrder(db, body) {
     if (r.length) endpoint = r[0].endpoint;
   }
   if (!endpoint) return { ok: true, status: 202 }; // not a push subscriber: nothing to store
-  return recordOrder(db, { ...ev, endpoint });
+  // The pixel posts to a public URL, so its body can be forged: it never records
+  // an order, revenue or attribution (Shopify's signed orders/create webhook
+  // does that). It only stops cart reminders for this subscriber's cart.
+  await db.run(
+    `UPDATE push_carts SET status = 'purchased', purchased_at = NOW()
+     WHERE store_id = $1 AND status = 'active' AND (endpoint = $2 OR cart_token = $3)`,
+    [ev.storeId, endpoint, ev.cartToken]
+  );
+  return { ok: true, status: 202 };
 }
 
 // From the storefront script through the app proxy (subscriber already verified).
@@ -355,6 +363,51 @@ export async function ingestPurchase(db, storeId, body) {
   const ev = validatePurchaseEvent(body);
   if (!ev) return { ok: false, status: 400 };
   return recordOrder(db, { ...ev, storeId });
+}
+
+// ---------------------------------------------------------------- visitor events (pixel)
+// Shopify checkout steps from the Retner web pixel, for the visitor id that the
+// storefront script (retner-events.js) set. The pixel posts to a public URL, so
+// phone, email and names are never relayed: the backend identifies the visitor
+// from Shopify's signed checkout webhook (cart attribute _rtnr_vid) instead.
+const PIXEL_TYPES = new Set(["checkout_started", "contact_entered", "address_entered", "payment_selected", "order_placed"]);
+const PIXEL_PROPS = ["checkout_token", "cart_value", "currency", "item_count", "order_id", "country"];
+const VID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function validateVisitorEvents(body) {
+  if (!body || body.event !== "visitor") return null;
+  const shop = String(body.shop || "").toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
+  if (!VID_RE.test(String(body.vid || ""))) return null;
+  const events = (Array.isArray(body.events) ? body.events : []).slice(0, 10)
+    .filter((e) => e && PIXEL_TYPES.has(e.type))
+    .map((e) => {
+      const props = {};
+      for (const k of PIXEL_PROPS) {
+        const v = e.props && e.props[k];
+        if (typeof v === "number" && Number.isFinite(v)) props[k] = v;
+        else if (typeof v === "string" && v) props[k] = v.slice(0, 100);
+      }
+      return {
+        id: /^[A-Za-z0-9_-]{8,64}$/.test(String(e.id || "")) ? e.id : undefined,
+        type: e.type,
+        ts: typeof e.ts === "string" || typeof e.ts === "number" ? e.ts : undefined,
+        url: str(e.url, 500),
+        props,
+      };
+    });
+  if (!events.length) return null;
+  return { shop, body: { source: "pixel", vid: body.vid, cid: str(body.cid, 100), ua: str(body.ua, 400), events } };
+}
+
+// send(shop, body) posts to the backend's /my-store/track with the app token.
+export async function relayVisitorEvents(db, body, send) {
+  const v = validateVisitorEvents(body);
+  if (!v) return { ok: false, status: 400 };
+  const installed = await db.query(`SELECT 1 FROM "Session" WHERE shop = $1 LIMIT 1`, [v.shop]);
+  if (!installed.length) return { ok: false, status: 404 };
+  const r = await send(v.shop, v.body);
+  return { ok: !!(r && r.ok), status: r && r.ok ? 200 : 502 };
 }
 
 // The production adapter: db.server.js picks Postgres (Prisma raw SQL) or

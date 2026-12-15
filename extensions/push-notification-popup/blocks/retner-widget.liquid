@@ -23,18 +23,39 @@
 {% if block.settings.enable_spin_wheel %}
   <script data-retner-loader>
     (function() {
-      console.log("[Retner] Loader Version 123 - Initializing...");
+
+      // Runs fn once the shopper allows analytics (Shopify customer privacy API).
+      // No answer from the API: run only when Shopify says no banner is due.
+      function whenAnalyticsAllowed(fn) {
+        var done = false;
+        function go() { if (!done) { done = true; fn(); } }
+        function cp() { return window.Shopify && window.Shopify.customerPrivacy; }
+        function check() {
+          var c = cp();
+          try {
+            if (c && typeof c.analyticsProcessingAllowed === "function") { if (c.analyticsProcessingAllowed()) go(); return; }
+            if (c && typeof c.shouldShowBanner === "function" && c.shouldShowBanner()) return;
+          } catch (e) { return; }
+          go();
+        }
+        document.addEventListener("visitorConsentCollected", function (e) {
+          if (e && e.detail && e.detail.analyticsAllowed) go();
+        });
+        function start() {
+          if (window.Shopify && typeof window.Shopify.loadFeatures === "function") {
+            window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "0.1" }], function () { check(); });
+          } else check();
+        }
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+      }
 
       var shop = "{{ shop.permanent_domain }}";
       var rawApiBase = "{{ block.settings.api_base_url | strip }}";
       if (!rawApiBase || rawApiBase.trim() === "") rawApiBase = "https://app.retner.ai";
       var apiBase = rawApiBase.replace(/^http:\/\//i, "https://");
 
-      console.log("[Retner] Shop:", shop);
-      console.log("[Retner] API Base:", apiBase);
 
       if (!shop || shop.trim() === "") {
-        console.error("[Retner] No shop domain found. Widget will not load.");
         return;
       }
 
@@ -79,15 +100,8 @@
         widgetLoaded = true;
         if (cartPollInterval) clearInterval(cartPollInterval);
 
-        console.log("[Retner] Loading widget bundle from:", apiBase + "/widget.js");
         fetch(apiBase + "/widget.js", { headers: HEADERS })
-          .then(function(r) {
-            if (!r.ok) {
-              console.error("[Retner] widget.js fetch failed, status:", r.status);
-              return null;
-            }
-            return r.text();
-          })
+          .then(function(r) { return r.ok ? r.text() : null; })
           .then(function(code) {
             if (!code) return;
             var script = document.createElement("script");
@@ -96,11 +110,8 @@
             script.setAttribute("data-api-base", apiBase);
             script.textContent = code;
             document.body.appendChild(script);
-            console.log("[Retner] widget.js injected successfully!");
           })
-          .catch(function(e) {
-            console.error("[Retner] widget.js fetch failed:", e);
-          });
+          .catch(function() {});
       }
 
       function checkTrigger(tool, visitorId) {
@@ -127,26 +138,21 @@
             });
           })
           .then(function(r) {
-            console.log("[Retner] Trigger check status:", r.status);
             return r.ok ? r.json() : null;
           })
           .then(function(trigger) {
             if (!trigger) {
-              console.warn("[Retner] Trigger response empty.");
               return;
             }
-            console.log("[Retner] Trigger result:", trigger.shouldShow, trigger.reason || "");
 
             if (trigger.shouldShow) {
               injectWidget(tool, visitorId);
               return;
             }
 
-            console.log("[Retner] Trigger conditions not met:", trigger.reason);
 
             // Cart trigger fail hua — polling shuru karo
             if (trigger.canRetry && !cartPollInterval) {
-              console.log("[Retner] Starting cart polling for behaviour trigger...");
               cartPollInterval = setInterval(function() {
                 if (widgetLoaded) { clearInterval(cartPollInterval); return; }
                 fetch('/cart.js')
@@ -155,7 +161,6 @@
                     var count = cartData.item_count || 0;
                     if (count !== lastCartCount) {
                       lastCartCount = count;
-                      console.log("[Retner] Cart changed (" + count + " items) — re-checking trigger...");
                       checkTrigger(tool, visitorId);
                     }
                   })
@@ -168,46 +173,37 @@
               }, 600000);
             }
           })
-          .catch(function(e) {
-            console.error("[Retner] Trigger check failed:", e);
-          });
+          .catch(function() {});
       }
 
-      // 1. Config fetch
+      // 1. Config fetch (only after analytics consent: it sends the visitor id and cart)
+      whenAnalyticsAllowed(function () {
       fetch(apiBase + "/api/lead-capture/widget/config?shop=" + encodeURIComponent(shop), {
         headers: HEADERS
       })
         .then(function(r) {
-          console.log("[Retner] Config fetch status:", r.status);
           return r.ok ? r.json() : null;
         })
         .then(function(data) {
           if (!data || !data.tools || data.tools.length === 0) {
-            console.warn("[Retner] No active tools found for shop:", shop);
             return;
           }
 
           if (data.themeMigrationWarning) {
-            console.warn("[Retner] Legacy theme detected. Please migrate to App Embed.");
           }
 
           var tool = data.tools[0];
-          console.log("[Retner] Checking triggers for tool:", tool._id);
 
           var visitorId = getVisitorId();
           if (!visitorId) {
-            console.warn("[Retner] No _retner_vid found. Retner Tracking is OFF. Widget will not load.");
             return;
           }
-          console.log("[Retner] visitorId found:", visitorId);
 
           // 2. Real cart data ke saath trigger check
           checkTrigger(tool, visitorId);
         })
-        .catch(function(e) {
-          console.error("[Retner] Config fetch failed:", e);
-          console.error("[Retner] Is backend running? URL was:", apiBase);
-        });
+        .catch(function() {});
+      });
     })();
   </script>
 {% endif %}

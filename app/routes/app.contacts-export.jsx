@@ -1,8 +1,8 @@
 // GET /app/contacts-export?filter=&q=  → CSV file from the backend (admin session required).
 import { authenticate } from "../shopify.server";
-import { appToken } from "../backend.server";
+import { appToken, backendUrl } from "../backend.server";
 
-const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+const BACKEND_URL = backendUrl();
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);

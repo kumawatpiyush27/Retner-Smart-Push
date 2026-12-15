@@ -5,7 +5,7 @@
 // https://shopify.dev/docs/apps/build/online-store/display-dynamic-data#calculate-a-digital-signature
 import crypto from "node:crypto";
 
-const MAX_AGE_SECONDS = 24 * 60 * 60;
+const MAX_AGE_SECONDS = 10 * 60; // same window as the backend's proxy check
 
 export function computeProxySignature(searchParams, secret) {
   const grouped = new Map();
@@ -21,7 +21,8 @@ export function computeProxySignature(searchParams, secret) {
   return crypto.createHmac("sha256", secret).update(message).digest("hex");
 }
 
-// Returns { shop, storeId } for a valid proxy request, otherwise null.
+// Returns { shop, storeId, customerId } for a valid proxy request, otherwise null.
+// customerId is Shopify's signed `logged_in_customer_id` (null when logged out).
 export function verifyAppProxy(request, { secret = process.env.SHOPIFY_API_SECRET, now = Date.now() } = {}) {
   if (!secret) return null;
   const url = new URL(request.url);
@@ -37,5 +38,6 @@ export function verifyAppProxy(request, { secret = process.env.SHOPIFY_API_SECRE
 
   const shop = (url.searchParams.get("shop") || "").toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop)) return null;
-  return { shop, storeId: shop.split(".")[0] };
+  const customer = url.searchParams.get("logged_in_customer_id") || "";
+  return { shop, storeId: shop.split(".")[0], customerId: /^\d{1,20}$/.test(customer) ? customer : null };
 }

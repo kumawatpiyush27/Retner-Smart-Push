@@ -212,7 +212,7 @@
       <p class="rp-msg" id="retnerLeadMsg2"></p>
       <div class="rp-field rp-on" id="retnerLeadField"><span class="rp-cc" id="retnerLeadCc">+91</span><input id="retnerLeadInput" type="tel" inputmode="tel" autocomplete="tel" placeholder="98765 43210" aria-label="Phone number"></div>
       <div class="rp-fieldmsg" id="retnerLeadMsg"></div>
-      <label class="rp-consent rp-on" id="retnerConsent"><input type="checkbox" id="retnerConsentBox" checked><span id="retnerConsentText">Keep me posted about sales and offers</span></label>
+      <label class="rp-consent rp-on" id="retnerConsent"><input type="checkbox" id="retnerConsentBox"><span id="retnerConsentText">Keep me posted about sales and offers</span></label>
       <div class="rp-actions">
         <button class="rp-allow" id="retnerLeadBtn" onclick="handleRetnerLeadSubmit()"><span id="retnerLeadBtnText">Get mystery offer</span></button>
         <button class="rp-later" id="retnerLeadSkip" onclick="handleRetnerLeadClose()">No thanks</button>
@@ -262,6 +262,7 @@
 
 <div id="retnerSuccessToast">✅ You're subscribed! You'll now get updates.</div>
 
+<script src="{{ 'retner-events.js' | asset_url }}" defer></script>
 <script src="{{ 'retner-push.js' | asset_url }}" defer></script>
 
 <script>
@@ -271,6 +272,8 @@
     var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && window.matchMedia('(max-width: 767px)').matches);
     var isThemeEditor = window.location.search.includes('preview_theme_id') || window.self !== window.top;
     var $ = function (id) { return document.getElementById(id); };
+    // Popup events on the visitor timeline (retner-events.js; nothing is sent without analytics consent). Never the typed value.
+    function rt(type, props) { try { if (window.RetnerEvents) window.RetnerEvents.track(type, props || {}); } catch (e) {} }
     var CC = { IN: '+91', US: '+1', GB: '+44', AE: '+971', SG: '+65', AU: '+61', CA: '+1', DE: '+49', FR: '+33' };
     var LS = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 
@@ -325,6 +328,7 @@
       inp.type = d.collect === 'email' ? 'email' : (d.collect === 'either' ? 'text' : 'tel'); inp.inputMode = d.collect === 'phone' ? 'tel' : (d.collect === 'email' ? 'email' : 'text');
       inp.placeholder = d.collect === 'email' ? 'you@email.com' : (d.collect === 'either' ? 'Phone number or email' : '98765 43210');
       $('retnerConsentText').textContent = d.consent_text || 'Keep me posted about sales and offers'; $('retnerConsent').classList.toggle('rp-on', !!d.consent_text);
+      $('retnerConsentBox').checked = false; // never pre-ticked: consent needs the shopper's own tick
       $('retnerLeadBtnText').textContent = d.button_text || 'Get offer'; $('retnerLeadSkip').textContent = d.skip_text || 'No thanks';
       $('retnerLeadBrand').classList.toggle('rp-hidden', !d.show_brand);
       $('retnerLeadSuccessTitle').textContent = d.success_title || 'Thank you!'; $('retnerLeadSuccessMsg').textContent = d.success_message || '';
@@ -341,8 +345,9 @@
       var p = $('retnerPushPopup'); if (!p) return;
       p.classList.add('active'); if (push.layout === 'center') shade(true, 'push');
       sessionStorage.setItem('retnerPopupShown', 'true');
+      rt('popup_shown', { popup: 'push', layout: push.layout || null });
     }
-    window.__retnerHidePopup = function () { var p = $('retnerPushPopup'); if (p) p.classList.remove('active'); shade(false, 'push'); pushEnded(); };
+    window.__retnerHidePopup = function () { var p = $('retnerPushPopup'); if (p && p.classList.contains('active')) rt('popup_closed', { popup: 'push' }); if (p) p.classList.remove('active'); shade(false, 'push'); pushEnded(); };
     window.__retnerShowSuccess = function () {
       if (push.layout === 'center' && push.success_title) {
         $('retnerDefaultBody').style.display = 'none'; $('retnerIosGuide').style.display = 'none'; $('retnerSuccessBody').style.display = 'block';
@@ -409,8 +414,9 @@
       else { var p = $('retnerLeadPopup'); if (!p) return; p.classList.add('active'); if (lead.layout === 'center' || lead.layout === 'sheet') shade(true, 'lead'); }
       sessionStorage.setItem('retnerLeadShownSession', 'true');
       LS.set('retnerLeadShows', String(parseInt(LS.get('retnerLeadShows') || '0') + 1));
+      rt('popup_shown', { popup: 'lead', layout: glassOn() ? 'glass' : (lead.layout || null), game: lead.game || null });
     }
-    window.__retnerHideLead = function () { var p = $('retnerLeadPopup'); if (p) p.classList.remove('active'); shade(false, 'lead'); closeGlass(); if (lead && !LS.get('retnerLeadCaptured')) setTimeout(showIcon, 400); };
+    window.__retnerHideLead = function () { if (!LS.get('retnerLeadCaptured')) rt('popup_closed', { popup: 'lead' }); var p = $('retnerLeadPopup'); if (p) p.classList.remove('active'); shade(false, 'lead'); closeGlass(); if (lead && !LS.get('retnerLeadCaptured')) setTimeout(showIcon, 400); };
     function leadStep() {
       if (!leadAllowed()) return;
       if (lead.trigger === 'second_page') {
@@ -435,12 +441,14 @@
       if (okPhone) body.phone = raw; else body.email = raw;
       try { var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta; if (m && m.page && m.page.customerId) body.customer_id = String(m.page.customerId); } catch (e) {}
       try { if (window.PushNotifications && window.PushNotifications.endpoint) body.endpoint = await window.PushNotifications.endpoint(); } catch (e) {}
+      try { var vid = window.RetnerEvents && window.RetnerEvents.vid(); if (vid) body.vid = vid; } catch (e) {}
       var ok = false;
       var j = null;
       try { var r = await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }); j = await r.json(); ok = !!(j && j.success); if (!ok) { msg.style.display = 'block'; msg.textContent = (j && j.error) || 'Could not save. Please try again.'; } } catch (e) { msg.style.display = 'block'; msg.textContent = 'Could not save. Please try again.'; }
       btn.disabled = false;
       if (!ok) return;
       LS.set('retnerLeadCaptured', Date.now().toString()); hideIcon();
+      rt('popup_submitted', { popup: 'lead', field: okPhone ? 'phone' : 'email', consent: body.consent, reward: !!(j.reward && j.reward.code) });
       if (j.reward && j.reward.code) { $('retnerSuccessCode').textContent = j.reward.code; $('retnerSuccessCode').classList.remove('rp-hidden'); }
       $('retnerLeadBody').style.display = 'none'; $('retnerLeadSuccess').style.display = 'block';
     };
@@ -577,6 +585,7 @@
       if (okPhone) body.phone = raw; else body.email = raw;
       try { var m = window.ShopifyAnalytics && window.ShopifyAnalytics.meta; if (m && m.page && m.page.customerId) body.customer_id = String(m.page.customerId); } catch (e) {}
       try { if (window.PushNotifications && window.PushNotifications.endpoint) body.endpoint = await window.PushNotifications.endpoint(); } catch (e) {}
+      try { var vid = window.RetnerEvents && window.RetnerEvents.vid(); if (vid) body.vid = vid; } catch (e) {}
       if (lead.game === 'spin') spinStart();
       var j = null;
       try { var r = await fetch('/apps/push/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }); j = await r.json(); } catch (e) { j = null; }
@@ -587,6 +596,7 @@
       }
       LS.set('retnerLeadCaptured', Date.now().toString()); hideIcon();
       var reward = j.reward || null;
+      rt('popup_submitted', { popup: 'lead', field: body.phone ? 'phone' : 'email', consent: !!body.consent, game: lead.game || null, reward: !!(reward && reward.code) });
       if (lead.game === 'spin' && reward && typeof reward.prize_index === 'number') spinLand(reward.prize_index, function () { glassDone(reward); });
       else { if (spinState) { spinState.stop = true; } glassDone(reward); }
     }

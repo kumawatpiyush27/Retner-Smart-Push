@@ -3,6 +3,7 @@
 // immediately and recovered revenue is measured. Handles Shopify checkout
 // (checkout_completed) and GoKwik checkout (gokwik_purchase_event, published
 // by GoKwik's script with Shopify.analytics.publish).
+// Also sends checkout steps for the visitor timeline (see below).
 // Sends no names, emails, phones or addresses.
 import { register } from "@shopify/web-pixels-extension";
 
@@ -23,6 +24,69 @@ register(({ analytics, browser, init }) => {
     // A string body is sent as text/plain: no CORS preflight from the sandbox.
     await fetch(COLLECTOR_URL, { method: "POST", keepalive: true, body: JSON.stringify(payload) });
   }
+
+  // ---------------------------------------------------------- visitor timeline
+  // Shopify checkout steps for the visitor id that retner-events.js put in this
+  // browser. No phone, email or address is sent: the backend learns who the
+  // shopper is from Shopify's checkout webhook instead.
+  const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  async function visitorId() {
+    let v = null;
+    try { v = await browser.localStorage.getItem("_rtnr_vid"); } catch (e) { v = null; }
+    if (!v || !RE_UUID.test(v)) { try { v = await browser.cookie.get("_rtnr_vid"); } catch (e) { v = null; } }
+    return v && RE_UUID.test(v) ? v : null;
+  }
+  // Shopify's browser id for the storefront script (retner-events.js reads
+  // _rtnr_cid; the _shopify_y cookie it used is gone since 2026). Written only
+  // where the script already gave this browser a visitor id (analytics consent).
+  let cidSaved = false;
+  analytics.subscribe("page_viewed", async (event) => {
+    try {
+      if (cidSaved || !event || !event.clientId || !(await visitorId())) return;
+      const cur = await browser.localStorage.getItem("_rtnr_cid");
+      if (cur !== event.clientId) await browser.localStorage.setItem("_rtnr_cid", String(event.clientId).slice(0, 100));
+      cidSaved = true;
+    } catch (e) {
+      // storage not available in this sandbox
+    }
+  });
+
+  function checkoutProps(checkout) {
+    const total = checkout.totalPrice || {};
+    return {
+      checkout_token: checkout.token || null,
+      cart_value: total.amount !== undefined && total.amount !== null ? Number(total.amount) : null,
+      currency: total.currencyCode || checkout.currencyCode || null,
+      item_count: (checkout.lineItems || []).reduce((n, l) => n + (l.quantity || 0), 0),
+    };
+  }
+  const STEPS = {
+    checkout_started: "checkout_started",
+    checkout_contact_info_submitted: "contact_entered",
+    checkout_address_info_submitted: "address_entered",
+    payment_info_submitted: "payment_selected",
+    checkout_completed: "order_placed",
+  };
+  Object.keys(STEPS).forEach((name) => {
+    analytics.subscribe(name, async (event) => {
+      try {
+        const vid = await visitorId();
+        if (!shop || !vid) return; // no storefront consent or no Retner script on this store
+        const checkout = (event && event.data && event.data.checkout) || {};
+        const props = checkoutProps(checkout);
+        if (name === "checkout_address_info_submitted") props.country = (checkout.shippingAddress || {}).countryCode || null;
+        if (name === "checkout_completed" && checkout.order && checkout.order.id) props.order_id = String(checkout.order.id);
+        const loc = event && event.context && event.context.document && event.context.document.location;
+        const nav = init && init.context && init.context.navigator;
+        await send({
+          event: "visitor", shop, vid, cid: (event && event.clientId) || null, ua: (nav && nav.userAgent) || null,
+          events: [{ id: event && event.id, type: STEPS[name], ts: event && event.timestamp, url: loc ? loc.href : null, props }],
+        });
+      } catch (e) {
+        // Never break checkout analytics because of Retner.
+      }
+    });
+  });
 
   analytics.subscribe("checkout_completed", async (event) => {
     try {

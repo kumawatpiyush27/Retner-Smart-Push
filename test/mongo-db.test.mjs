@@ -184,22 +184,14 @@ test("tracking: cart, superseded cart, product views, link, visit", async () => 
   assert.equal((await T.ingestEvent(db, { storeId: STORE, body: cart("tok_third33") })).status, 200);
 });
 
-test("orders from the pixel: recorded once, cart purchased, browse reminder closed", async () => {
+test("orders from the pixel: unsigned, so only the cart is marked purchased (no order, revenue or attribution)", async () => {
   await raw({ insert: "Session", documents: [{ _id: `offline_${SHOP}`, id: `offline_${SHOP}`, shop: SHOP, state: "", isOnline: false, scope: "read_products", expires: null, accessToken: "shpat_test", userId: null, firstName: null, lastName: null, email: null, accountOwner: false, locale: null, collaborator: false, emailVerified: false, refreshToken: null, refreshTokenExpires: null }] });
   const order = { event: "order", shop: SHOP, source: "shopify_checkout", orderId: "gid://shopify/Order/987654321", endpoint: EP, cartToken: "tok_third33", total: "12.5", currency: "INR", items: [{ product_id: "gid://shopify/Product/555", variant_id: "777", quantity: 1, title: "Thing" }] };
-  assert.equal((await T.ingestOrder(db, order)).status, 201);
-  assert.equal((await T.ingestOrder(db, order)).status, 200, "same order again is a no-op");
-  const orders = await docs("push_orders", { store_id: STORE });
-  assert.equal(orders.length, 1);
-  assert.equal(orders[0].order_id, "987654321");
-  assert.equal(orders[0].total_price, 12.5);
-  assert.equal(orders[0].attributed_automation, null);
-  assert.equal(orders[0]._id, orders[0].id);
+  assert.equal((await T.ingestOrder(db, order)).status, 202);
+  assert.equal((await docs("push_orders", { store_id: STORE })).length, 0, "no order or revenue from the pixel");
   const [cart] = await docs("push_carts", { cart_token: "tok_third33" });
   assert.equal(cart.status, "purchased");
   assert.ok(cart.purchased_at);
-  const [view] = await docs("push_product_views", { store_id: STORE, product_id: "555" });
-  assert.ok(view.notified_at, "browse reminder closed for the bought product");
   assert.equal((await T.ingestOrder(db, { ...order, shop: "unknown-shop.myshopify.com", orderId: "1" })).status, 404);
 });
 

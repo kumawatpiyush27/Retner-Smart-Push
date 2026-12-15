@@ -1,21 +1,47 @@
 {% comment %}
   Retner Tracking - App Embed Block
-  Loads the Retner SDK and Widget scripts on every page.
+  Loads the Retner SDK and Widget scripts once the shopper allows analytics.
   Merchants can enable/disable from Theme Editor → App Embeds.
 {% endcomment %}
 
 {% if block.settings.enabled %}
   <script>
-    window.RETNER_BACKEND_URL = "https://intent.thebotmode.com";
+    (function () {
+      window.RETNER_BACKEND_URL = "https://intent.thebotmode.com";
+      // Runs fn once the shopper allows analytics (Shopify customer privacy API).
+      // No answer from the API: run only when Shopify says no banner is due.
+      function whenAnalyticsAllowed(fn) {
+        var done = false;
+        function go() { if (!done) { done = true; fn(); } }
+        function cp() { return window.Shopify && window.Shopify.customerPrivacy; }
+        function check() {
+          var c = cp();
+          try {
+            if (c && typeof c.analyticsProcessingAllowed === "function") { if (c.analyticsProcessingAllowed()) go(); return; }
+            if (c && typeof c.shouldShowBanner === "function" && c.shouldShowBanner()) return;
+          } catch (e) { return; }
+          go();
+        }
+        document.addEventListener("visitorConsentCollected", function (e) {
+          if (e && e.detail && e.detail.analyticsAllowed) go();
+        });
+        function start() {
+          if (window.Shopify && typeof window.Shopify.loadFeatures === "function") {
+            window.Shopify.loadFeatures([{ name: "consent-tracking-api", version: "0.1" }], function () { check(); });
+          } else check();
+        }
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+      }
+      // The remote SDK is loaded only after analytics consent.
+      whenAnalyticsAllowed(function () {
+        ["https://intent.thebotmode.com/sdk/retner-sdk.js", "https://intent.thebotmode.com/sdk/retner-widgets.js"].forEach(function (src) {
+          var el = document.createElement("script");
+          el.src = src; el.defer = true;
+          document.head.appendChild(el);
+        });
+      });
+    })();
   </script>
-  <script
-    src="https://intent.thebotmode.com/sdk/retner-sdk.js"
-    defer
-  ></script>
-  <script
-    src="https://intent.thebotmode.com/sdk/retner-widgets.js"
-    defer
-  ></script>
 {% endif %}
 
 {% schema %}
@@ -27,8 +53,8 @@
       "type": "checkbox",
       "id": "enabled",
       "label": "Enable Retner Tracking",
-      "default": true,
-      "info": "Track visitor behavior and show personalized popups"
+      "default": false,
+      "info": "Track visitor behavior and show personalized popups. Loads only for shoppers who allow analytics."
     }
   ]
 }

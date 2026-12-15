@@ -1,9 +1,72 @@
 // Instant order detection = the Retner web pixel (checkout_completed).
 // Needs two optional scopes that the merchant grants with one click, then the
 // pixel is created on their shop with webPixelCreate.
+//
+// The same one click also grants read_orders, so the app can subscribe this
+// shop to Shopify's orders/create and checkouts/create|update webhooks, sent
+// straight to the Retner backend. Those signed webhooks are what identify a
+// visitor at checkout (cart attribute _rtnr_vid), stop recovery messages when
+// someone buys, and count recovered revenue. Phone, email and names in them
+// need Shopify's Protected Customer Data approval for the app.
 import { db } from "./db.server";
+import { backendUrl } from "./backend.server";
 
 export const PIXEL_SCOPES = ["write_pixels", "read_customer_events"];
+export const ORDER_SCOPES = ["read_orders"];
+export const ALL_SCOPES = [...PIXEL_SCOPES, ...ORDER_SCOPES];
+
+// Shopify topic -> backend path.
+export const ORDER_WEBHOOKS = {
+  ORDERS_CREATE: "/webhooks/shopify/order",
+  CHECKOUTS_CREATE: "/webhooks/shopify/checkouts",
+  CHECKOUTS_UPDATE: "/webhooks/shopify/checkouts",
+};
+
+// Makes sure each topic has a subscription pointing at the backend. Returns
+// { ok, created, error }. Safe to run again: existing ones are left alone.
+export async function ensureOrderWebhooks(admin, base = backendUrl()) {
+  const res = await admin.graphql(`#graphql
+    query RetnerWebhooks {
+      webhookSubscriptions(first: 50, topics: [ORDERS_CREATE, CHECKOUTS_CREATE, CHECKOUTS_UPDATE]) {
+        edges { node { id topic uri } }
+      }
+    }`);
+  const body = await res.json();
+  const have = new Set(
+    (body?.data?.webhookSubscriptions?.edges || [])
+      .map((e) => e.node)
+      .filter((n) => n.uri === base + ORDER_WEBHOOKS[n.topic])
+      .map((n) => n.topic)
+  );
+  const errors = [];
+  let created = 0;
+  for (const [topic, path] of Object.entries(ORDER_WEBHOOKS)) {
+    if (have.has(topic)) continue;
+    const r = await admin.graphql(
+      `#graphql
+      mutation RetnerWebhookCreate($topic: WebhookSubscriptionTopic!, $url: String!) {
+        webhookSubscriptionCreate(topic: $topic, webhookSubscription: { uri: $url, format: JSON }) {
+          userErrors { field message }
+          webhookSubscription { id }
+        }
+      }`,
+      { variables: { topic, url: base + path } }
+    );
+    const b = await r.json();
+    const out = b?.data?.webhookSubscriptionCreate;
+    if (out?.webhookSubscription?.id) created++;
+    else errors.push(`${topic}: ${((out && out.userErrors) || b?.errors || []).map((e) => e.message).join("; ") || "no data"}`);
+  }
+  // Orders and checkouts webhooks need Shopify's Protected Customer Data approval
+  // (Partner Dashboard → API access → Protected customer data).
+  const needsApproval = errors.some((e) => PCD_ERROR.test(e));
+  return {
+    ok: errors.length === 0, created, needsApproval,
+    error: needsApproval ? PCD_MESSAGE : errors.join(" | ") || null,
+  };
+}
+const PCD_ERROR = /permission to create webhooks|protected customer data/i;
+export const PCD_MESSAGE = "Shopify has not approved customer data access for this app yet, so order and checkout updates cannot be turned on. They start automatically once Shopify approves it.";
 
 async function saveState(storeId, value) {
   await db.run(
@@ -61,11 +124,25 @@ export async function syncOrderDetection({ admin, scopes, storeId, enable = fals
   const previous = await readState(storeId).catch(() => null);
   const disabled = !enable && !!(previous && previous.disabled);
   let granted = false;
+  let ordersGranted = false;
   try {
     const s = await scopes.query();
     granted = PIXEL_SCOPES.every((scope) => s.granted.includes(scope));
+    ordersGranted = ORDER_SCOPES.every((scope) => s.granted.includes(scope));
   } catch (e) {
     console.error("Scope query failed:", e.message);
+  }
+  // Order and checkout webhooks: independent of the pixel being on.
+  let orders = { granted: ordersGranted, active: false, error: null };
+  if (ordersGranted) {
+    try {
+      const w = await ensureOrderWebhooks(admin);
+      orders = { granted: true, active: w.ok, error: w.error, needsApproval: !!w.needsApproval };
+      if (w.error) console.error("Order webhooks:", w.error);
+    } catch (e) {
+      orders = { granted: true, active: false, error: e.message };
+      console.error("Order webhooks failed:", e.message);
+    }
   }
   let active = false;
   let error = null;
@@ -78,8 +155,8 @@ export async function syncOrderDetection({ admin, scopes, storeId, enable = fals
       if (error) console.error("webPixelCreate failed:", error);
     }
   }
-  await saveState(storeId, { active, granted, error, disabled: disabled && !active });
-  return { granted, active, error, disabled: disabled && !active };
+  await saveState(storeId, { active, granted, error, disabled: disabled && !active, orders });
+  return { granted, active, error, disabled: disabled && !active, orders };
 }
 
 // Turns order detection off: removes the pixel from the shop. Permissions stay
@@ -119,7 +196,7 @@ export async function syncOrderDetectionIfNeeded(ctx) {
     const state = await readState(ctx.storeId);
     const ageMs = state ? Date.now() - new Date(state.updated_at).getTime() : Infinity;
     if (state && state.disabled) return state;
-    if (state && state.active && ageMs < 24 * 3600e3) return state;
+    if (state && state.active && state.orders && state.orders.active && ageMs < 24 * 3600e3) return state;
     if (state && !state.active && !state.pending && ageMs < 3600e3) return state;
     return await syncOrderDetection({ ...ctx, enable: !!(state && state.pending) });
   } catch (e) {

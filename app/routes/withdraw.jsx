@@ -7,9 +7,9 @@
 //   Same page as a complete HTML document hosted here; the storefront's
 //   /apps/push/withdraw route simply redirects to it.
 import { verifyStorefront } from "../headless.server";
-import { appToken } from "../backend.server";
+import { appToken, backendUrl } from "../backend.server";
 
-const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+const BACKEND_URL = backendUrl();
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

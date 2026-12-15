@@ -1,9 +1,16 @@
 // Calls from the Shopify app to the Retner SmartPush backend
-// (push-retner.vercel.app). Requests are authenticated with short-lived JWTs
+// (RETNER_BACKEND_URL; the old Vercel address is only a fallback). Requests are authenticated with short-lived JWTs
 // signed with the Shopify app secret, which the backend also knows.
 import jwt from "jsonwebtoken";
 
 const BACKEND_URL = (process.env.RETNER_BACKEND_URL || "https://push-retner.vercel.app").replace(/\/$/, "");
+if (process.env.NODE_ENV === "production" && !process.env.RETNER_BACKEND_URL) {
+  console.warn("[config] RETNER_BACKEND_URL is not set: calls go to the old Vercel backend (" + BACKEND_URL + ")");
+}
+
+export function backendUrl() {
+  return BACKEND_URL;
+}
 
 function secret() {
   const s = process.env.SHOPIFY_API_SECRET;
