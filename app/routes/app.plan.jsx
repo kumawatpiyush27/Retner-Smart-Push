@@ -176,22 +176,19 @@ export default function PlanPage() {
             {goTo && <Banner tone="info" title="Opening Shopify's approval screen…"><p>If nothing happens, <a href={goTo} target="_top" rel="noreferrer">open it here</a>.</p></Banner>}
             {billed && <Banner tone="success" title={`${plan?.name || billed} plan is active`}><p>Shopify approved the subscription. It is on your Shopify bill from now; every feature of the plan is live.</p></Banner>}
             {!billed && wanted && <Banner tone="warning" title="The subscription was not approved"><p>Shopify did not confirm the {wanted} plan, so nothing changed. Try again whenever you like.</p></Banner>}
-            {trial && (
+            {/* Trial banner only while the trial runs, or after it ended with no plan picked.
+                Once a plan is chosen (or billed) the plan card below says everything. */}
+            {trial && (onTrial || !(plan?.selected || billing?.subscription_id)) && (
               <Banner
-                tone={onTrial ? "info" : plan?.selected ? "success" : "warning"}
-                title={onTrial ? `Free trial · ${trial.days_left} day${trial.days_left === 1 ? "" : "s"} left` : plan?.selected ? `Your free trial has ended · ${plan.name} plan` : "Your free trial has ended · choose a plan"}
+                tone={onTrial ? "info" : "warning"}
+                title={onTrial ? `Free trial · ${trial.days_left} day${trial.days_left === 1 ? "" : "s"} left` : "Your free trial has ended · choose a plan"}
                 action={{ content: "Leave a review", onAction: leaveReview }}
               >
                 <p>
                   {onTrial
                     ? `${trialText(trial)} Pick the plan you want afterwards below; it applies when the trial ends.`
-                    : `${trialText(trial)} ${plan?.selected ? `You are on the ${plan.name} plan.` : "Pick a plan below to keep going; your data is kept either way."}`}
+                    : `${trialText(trial)} Pick a plan below to keep going; your data is kept either way.`}
                 </p>
-              </Banner>
-            )}
-            {billing?.subscription_id && (
-              <Banner tone="success" title={`Billed through Shopify · ${billing.interval === "yearly" ? "yearly" : "monthly"}${billing.test ? " · test" : ""}`}>
-                <p>{billing.period_end ? `Next charge on ${dateShort(billing.period_end)}. ` : ""}The charge appears on your Shopify bill. Change or cancel any time on this page.</p>
               </Banner>
             )}
           </BlockStack>
@@ -209,6 +206,7 @@ export default function PlanPage() {
                     </InlineStack>
                     <Text tone="subdued">
                       {onTrial ? "Free during the trial" : plan.price === null ? "Custom pricing" : plan.price === 0 ? "Free" : `${usd(plan.price)} per month`}
+                      {billing?.subscription_id ? ` · billed through Shopify${billing.test ? " (test)" : ""}${billing.period_end ? ` · next charge ${dateShort(billing.period_end)}` : ""}` : ""}
                     </Text>
                   </BlockStack>
                   <Text variant="headingMd" as="p">{num(usage.used)} / {unlimitedNow ? "∞" : num(usage.limit)}</Text>
