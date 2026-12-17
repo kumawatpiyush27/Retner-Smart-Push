@@ -1,6 +1,7 @@
 // Retner — storefront visitor events (theme app extension asset).
 // Gives each browser a visitor id (_rtnr_vid) and sends what the shopper does:
-// page, product, collection, search, cart and checkout events, to /apps/push/e
+// page, product, collection, search, cart and checkout events, plus how they
+// read the page (time, scroll, reviews, size chart, …), to /apps/push/e
 // (the Shopify app proxy, which Shopify signs). Works for every visitor, not only
 // push subscribers. Runs only while the shopper allows analytics (Shopify's
 // customer privacy API); without consent nothing is stored or sent.
@@ -93,7 +94,7 @@
 
     var STANDARD = ['page_viewed', 'product_viewed', 'collection_viewed', 'searched', 'added_to_cart', 'removed_from_cart', 'cart_viewed',
         'checkout_started', 'contact_entered', 'address_entered', 'payment_selected', 'order_placed', 'checkout_closed',
-        'popup_shown', 'popup_closed', 'popup_submitted', 'push_prompted', 'push_subscribed', 'push_clicked', 'customer_logged_in'];
+        'popup_shown', 'popup_closed', 'popup_submitted', 'push_prompted', 'push_subscribed', 'push_clicked', 'customer_logged_in', 'page_engaged', 'signal'];
     function eventName(type) {
         var t = String(type || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
         if (!t) return 'custom_event';
@@ -473,6 +474,273 @@
         (function retry() { if (!wrapPublish() && ++tries < 20) setTimeout(retry, 500); })();
     }
 
+    // ------------------------------------------------------------ micro-behaviour
+    // What the shopper does on the page beyond opening it: the backend reads it as
+    // a persona (price-sensitive, worried about delivery, needs proof to trust, …).
+    //   page_engaged   one report per page view when the page is left: active time,
+    //                  scroll depth and the time spent in parts of a product page
+    //                  (reviews, description, delivery, returns, size, …)
+    //   signal         single moments: { kind: 'size_chart_opened' | 'pincode_checked' | … }
+    // Only what was done is sent, never what was typed (no pincode, no coupon code).
+    var PV = uuid().slice(0, 8);          // this page view
+    var ACTIVE_GAP = 30000;               // no input for this long = not reading any more
+    var eng = { active: 0, total: 0, scroll: 0, returns: 0, sections: {}, lastInput: Date.now(), sent: -1, started: Date.now() };
+    var page = { type: 'other', path: '/', productId: null, title: null };
+    var said = {};                        // signals already sent on this page
+    var sections = [];                    // [{ el, topic }] parts of the product page that are timed
+    var reviewsEl = null, variantChanges = 0, variantAt = 0, lastVariant = null, galleryMoves = 0, clicks = [];
+
+    var TOPIC = [
+        ['reviews', /(review|rating|testimonial)/],
+        ['size', /(size ?(chart|guide)|sizing|fit guide|measurement|size (&|and) fit|find (my|your) size)/],
+        ['shipping', /(shipping|delivery|deliver|dispatch|pin ?code)/],
+        ['returns', /(return|refund|exchange|replacement|warranty|guarantee)/],
+        ['payment', /(payment|\bcod\b|cash on delivery|\bemi\b|pay ?later)/],
+        ['offers', /(offer|coupon|discount|\bdeals?\b)/],
+        ['certification', /(certif|lab (report|test)|fssai|authentic)/],
+        ['ingredients', /(ingredient|composition|what'?s inside|key actives)/],
+        ['how_to_use', /(how to (use|apply|take|wear)|usage|directions|dosage|instructions)/],
+        ['nutrition', /(nutrition|supplement facts)/],
+        ['faq', /(faq|frequently asked|questions)/],
+        ['benefits', /(benefit|why you|what it does)/],
+        ['materials', /(material|fabric|care|wash)/],
+        ['compatibility', /(compatib|works with)/],
+        ['dimensions', /(dimension|weight)/],
+        ['specs', /(specification|specs|technical|features|product (details|info)|details)/],
+        ['description', /(description|about (this|the) (product|item)|overview)/]
+    ];
+    var INFO_SIGNAL = { shipping: 'shipping_info_opened', returns: 'returns_info_opened', payment: 'payment_info_opened', offers: 'offers_opened', size: 'size_chart_opened' };
+    var REVIEWS_SEL = '#judgeme_product_reviews, .jdgm-review-widget, .jdgm-rev-widg, #looxReviews, .loox-reviews, .yotpo-main-widget, .yotpo-reviews-main-widget, #stamped-main-widget, .stamped-main-widget, ' +
+        '#shopify-product-reviews, .spr-container, .okeReviews-reviewsWidget, [data-oke-reviews-widget], .R-ReviewsList, .junip-product-review, #reviews-importer, .rivyo-review, .air-reviews, ' +
+        '[class*="product-reviews"], [class*="reviews-section"], [class*="review-widget"], [id*="product-reviews"], section[id*="review"], #reviews, .reviews';
+    var DESC_SEL = '.product__description, [class*="product__description"], [class*="product-description"], .product-single__description, [itemprop="description"]';
+    var CHAT_SEL = '[class*="chat" i], [id*="chat" i], [class*="whatsapp" i], [id*="whatsapp" i], [id*="wa-widget" i], [class*="wati" i], [class*="tidio" i], [id*="gorgias" i], [class*="intercom" i], [id*="tawk" i], [id*="crisp" i], [class*="zendesk" i]';
+    var GALLERY_SEL = 'media-gallery, [class*="product__media" i], [class*="product-media" i], [class*="product-gallery" i], [class*="product__gallery" i], [class*="product-single__photo" i], [class*="thumbnail" i]';
+    var ATC_SEL = 'form[action*="/cart/add"] [type="submit"], button[name="add"]';
+    var OWN_SEL = '[id^="retner" i], [class*="retner" i], [id^="rtnr" i], [class*="rtnr" i], [id^="rsp-" i], [class*="rsp-" i]';
+
+    function topicOf(text) {
+        var t = String(text || '').toLowerCase().replace(/\s+/g, ' ').slice(0, 80);
+        if (!t) return null;
+        for (var i = 0; i < TOPIC.length; i++) if (TOPIC[i][1].test(t)) return TOPIC[i][0];
+        return null;
+    }
+    function textOf(el) {
+        try { return String(el.getAttribute('aria-label') || el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 80); } catch (e) { return ''; }
+    }
+    function nameOf(el) {
+        try { return [el.getAttribute('name'), el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label'), typeof el.className === 'string' ? el.className : ''].join(' ').toLowerCase(); } catch (e) { return ''; }
+    }
+    function q(sel, root) { try { return (root || document).querySelector(sel); } catch (e) { return null; } }
+    function qa(sel, root) { try { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); } catch (e) { return []; } }
+    function inside(el, sel) { try { return !!(el && el.closest && el.closest(sel)); } catch (e) { return false; } }
+
+    // key: what makes this signal "the same" on this page (sent once per key).
+    function signal(kind, extra, key) {
+        var k = kind + ':' + (key || '');
+        if (said[k]) return;
+        said[k] = 1;
+        var props = { kind: kind, pv: PV, page_type: page.type };
+        if (page.productId) { props.product_id = page.productId; if (page.title) props.title = page.title; }
+        if (extra) for (var x in extra) if (Object.prototype.hasOwnProperty.call(extra, x) && extra[x] !== null && extra[x] !== undefined) props[x] = extra[x];
+        track('signal', props);
+    }
+
+    // ---- time and scroll
+    function findSections() {
+        sections = []; reviewsEl = null;
+        if (page.type !== 'product') return;
+        var seen = [];
+        var push = function (el, topic) { if (el && topic && seen.indexOf(el) === -1 && sections.length < 14) { seen.push(el); sections.push({ el: el, topic: topic }); } };
+        // The reviews widget: the tallest match (themes nest several "review" classes).
+        var best = null, bestH = 0;
+        qa(REVIEWS_SEL).slice(0, 20).forEach(function (el) { var h = el.offsetHeight || 0; if (h > bestH && h >= 120) { best = el; bestH = h; } });
+        if (best) { reviewsEl = best; push(best, 'reviews'); }
+        var d = q(DESC_SEL);
+        if (d && (d.offsetHeight || 0) >= 40) push(d, 'description');
+        // Accordions and tabs, named by their heading.
+        qa('details').slice(0, 30).forEach(function (el) {
+            var s = q('summary', el), topic = s ? topicOf(textOf(s)) : null;
+            if (topic && topic !== 'reviews') push(el, topic);
+        });
+        qa('[role="tabpanel"]').slice(0, 12).forEach(function (el) {
+            var id = el.getAttribute('aria-labelledby'), tab = id ? document.getElementById(id) : null;
+            var topic = tab ? topicOf(textOf(tab)) : null;
+            if (topic && topic !== 'reviews') push(el, topic);
+        });
+    }
+    function showing(s) {
+        var el = s.el;
+        if (el.tagName === 'DETAILS' && !el.open) return false;
+        var r = el.getBoundingClientRect(), vh = window.innerHeight || 0;
+        if (!r.height || !vh) return false;
+        var seen = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+        return seen >= Math.min(vh * 0.35, r.height * 0.6);
+    }
+    function tick() {
+        if (document.visibilityState !== 'visible') return;
+        eng.total += 1000;
+        if (Date.now() - eng.lastInput > ACTIVE_GAP) return;
+        eng.active += 1000;
+        var doc = document.documentElement, full = Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0) || 1;
+        var depth = Math.min(100, Math.round(((window.pageYOffset || doc.scrollTop || 0) + (window.innerHeight || 0)) / full * 100));
+        if (depth > eng.scroll) eng.scroll = depth;
+        for (var i = 0; i < sections.length; i++) {
+            var s = sections[i];
+            if (!showing(s)) continue;
+            eng.sections[s.topic] = (eng.sections[s.topic] || 0) + 1000;
+            if (s.topic === 'reviews') {
+                if (eng.sections.reviews === 8000) signal('reviews_read', { seconds: 8 }, '8');
+                else if (eng.sections.reviews === 25000) signal('reviews_read', { seconds: 25 }, '25');
+            }
+        }
+        // Themes change ?variant= without a form event we can rely on.
+        var v = null;
+        try { v = new URLSearchParams(location.search).get('variant'); } catch (e) {}
+        if (v && lastVariant && v !== lastVariant && Date.now() - variantAt > 1500) variantChanged(null);
+        if (v) lastVariant = v;
+    }
+    // Cumulative for this page view; the backend keeps the last report.
+    function reportEngagement() {
+        if (eng.active < 1000 || eng.active === eng.sent) return;
+        eng.sent = eng.active;
+        var props = { pv: PV, page_type: page.type, path: page.path, active_ms: eng.active, total_ms: eng.total, scroll_pct: eng.scroll, hides: eng.returns };
+        if (page.productId) { props.product_id = page.productId; if (page.title) props.title = page.title; }
+        var sec = {}, any = false;
+        for (var k in eng.sections) if (eng.sections[k] >= 2000) { sec[k] = eng.sections[k]; any = true; }
+        if (any) props.sections = sec;
+        track('page_engaged', props);
+    }
+
+    // ---- product options and stock
+    function optionName(el) {
+        try {
+            var f = el.closest('fieldset'), l = f ? q('legend', f) : null;
+            if (!l && el.id) l = q('label[for="' + el.id + '"]');
+            var name = l && el.tagName === 'SELECT' ? textOf(l) : f && q('legend', f) ? textOf(q('legend', f)) : (el.getAttribute('name') || '');
+            return String(name).replace(/options\[|\]|:.*$/g, '').trim().slice(0, 30) || null;
+        } catch (e) { return null; }
+    }
+    function variantChanged(el) {
+        variantAt = Date.now();
+        variantChanges++;
+        if (variantChanges === 3 || variantChanges === 5 || variantChanges === 8) signal('variant_switched', { count: variantChanges, option: el ? optionName(el) : null }, String(variantChanges));
+        setTimeout(checkStock, 700);
+    }
+    function checkStock() {
+        if (page.type !== 'product') return;
+        var b = q(ATC_SEL);
+        if (!b) return;
+        var t = textOf(b).toLowerCase();
+        if (!(b.disabled && /(sold ?out|out of stock|unavailable)/.test(t)) && !/(sold ?out|out of stock|notify me)/.test(t)) return;
+        var v = null;
+        try { v = new URLSearchParams(location.search).get('variant'); } catch (e) {}
+        signal('sold_out_seen', { variant_id: str(v, 40) }, v || 'page');
+    }
+
+    // ---- clicks
+    function onSignalClick(e) {
+        var t = e.target;
+        if (!t || !t.closest || inside(t, OWN_SEL)) return;   // not our own popups
+        var now = Date.now();
+        // The same spot, four times in a second and a half: something did not respond.
+        clicks.push({ x: e.clientX, y: e.clientY, t: now });
+        if (clicks.length > 4) clicks.shift();
+        if (clicks.length === 4 && now - clicks[0].t < 1500 && !inside(t, 'input, select, textarea, [class*="quantity" i], [class*="qty" i], [class*="slider" i], [class*="carousel" i], [class*="swiper" i], [class*="slick" i], [class*="pagination" i], ' + GALLERY_SEL) &&
+            clicks.every(function (c) { return Math.abs(c.x - clicks[0].x) < 30 && Math.abs(c.y - clicks[0].y) < 30; })) signal('rage_click');
+
+        var a = t.closest('a[href]');
+        if (a) {
+            var href = String(a.getAttribute('href') || '');
+            if (/^tel:/i.test(href)) return signal('contact_tapped', { via: 'phone' }, 'phone');
+            if (/^mailto:/i.test(href)) return signal('contact_tapped', { via: 'email' }, 'email');
+            if (/(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)/i.test(href)) return signal('contact_tapped', { via: 'whatsapp' }, 'whatsapp');
+            var soc = href.match(/^https?:\/\/(?:www\.)?(instagram|facebook|youtube|twitter|x|linkedin)\.com\//i);
+            if (soc && !/(sharer|share|intent\/)/i.test(href)) return signal('social_checked', { network: soc[1].toLowerCase() }, soc[1].toLowerCase());
+        }
+        if (inside(t, CHAT_SEL) && !inside(t, 'form')) signal('chat_opened');
+        if (reviewsEl && reviewsEl.contains(t) && t.closest('a, button, [role="button"], select, img, label')) signal('review_interaction');
+        if (page.type === 'product' && inside(t, GALLERY_SEL)) { galleryMoves++; if (galleryMoves === 4) signal('gallery_browsed'); }
+
+        var el = t.closest('summary, button, a, [role="tab"], [role="button"], label, [aria-expanded]');
+        if (!el) return;
+        var text = textOf(el).toLowerCase(), cls = nameOf(el);
+        if (!text && !cls) return;
+        if (/(size ?(chart|guide)|sizing guide|fit guide|find (my|your) size)/.test(text + ' ' + cls)) return signal('size_chart_opened');
+        if (/(notify me|back in stock|email me when|restock)/.test(text)) return signal('notify_me_clicked');
+        if (/(wishlist|save for later|add to favou?rites)/.test(text + ' ' + cls) && !inside(el, 'header, nav, footer')) return signal('wishlist_added');
+        if (/^buy (it )?now$/.test(text) || inside(el, '.shopify-payment-button') || /(buy[-_]?now)/.test(cls)) return signal('buy_now_clicked');
+        if (/compare/.test(text + ' ' + cls) && !/compare[-_ ]?at/.test(cls) && text.length < 40) return signal('compare_used');
+        if (/(view|see|more|all|available) (all )?(offers|coupons)/.test(text)) return signal('offers_opened');
+        if (/(snapmint|simpl|lazypay|zest|bnpl)/.test(cls)) return signal('payment_info_opened');
+        // An accordion row or a tab: which part of the product information was opened.
+        var toggle = el.tagName === 'SUMMARY' || el.getAttribute('role') === 'tab' || el.hasAttribute('aria-expanded') || /(accordion|collaps|tab)/.test(cls);
+        if (!toggle || text.length > 60) return;
+        var topic = topicOf(text);
+        if (!topic || topic === 'reviews') return;
+        if (INFO_SIGNAL[topic]) signal(INFO_SIGNAL[topic]);
+        else signal('info_opened', { topic: topic }, topic);
+        setTimeout(findSections, 400);   // a panel that just opened can now be timed
+    }
+    function onSignalChange(e) {
+        var el = e.target;
+        if (!el || !el.tagName || inside(el, OWN_SEL)) return;
+        var n = nameOf(el), tag = el.tagName, val = String(el.value || '');
+        if (tag === 'INPUT' && /(pin ?code|pincode|zip|postal)/.test(n) && val.replace(/\D/g, '').length >= 5) return signal('pincode_checked');
+        if (tag === 'INPUT' && /(coupon|discount|promo|voucher)/.test(n) && val.trim().length >= 3) return signal('coupon_tried');
+        if (/(gift[-_ ]?(wrap|note|message)|is[-_ ]?gift)/.test(n) && (el.checked || val.trim().length > 0)) return signal('gift_option_used');
+        if (/quantity|qty/.test(n) && Number(val) >= 4) return signal('quantity_raised', { quantity: Math.min(999, Math.round(Number(val))) });
+        if (page.type === 'product' && (tag === 'SELECT' || (tag === 'INPUT' && el.type === 'radio')) &&
+            inside(el, 'form[action*="/cart/add"], variant-selects, variant-radios, variant-picker, [class*="variant" i], [class*="swatch" i], [class*="product-option" i], [class*="product-form" i]')) variantChanged(el);
+    }
+    function onCopy() {
+        var s = '';
+        try { s = String(window.getSelection ? window.getSelection() : '').trim(); } catch (e) {}
+        if (!s || s.length > 300) return;
+        var node = null;
+        try { node = window.getSelection().anchorNode; node = node && node.nodeType === 3 ? node.parentNode : node; } catch (e) {}
+        if (/^[A-Z0-9]{4,16}$/.test(s) && inside(node, '[class*="coupon" i], [class*="code" i], [class*="promo" i], [class*="offer" i]')) return signal('text_copied', { what: 'code' }, 'code');
+        if (/^(rs\.?|inr|[₹$€£])?\s?[\d,]+(\.\d+)?\s?(rs\.?|inr|[₹$€£])?$/i.test(s) && /\d/.test(s)) return signal('text_copied', { what: 'price' }, 'price');
+        if (page.type !== 'product') return;
+        if (page.title && s.length >= 6 && page.title.toLowerCase().indexOf(s.toLowerCase()) !== -1) return signal('text_copied', { what: 'title' }, 'title');
+        if (s.length >= 15) signal('text_copied', { what: 'text' }, 'text');
+    }
+    function watchSignals() {
+        var path = location.pathname.replace(/^\/[a-z]{2}(-[a-z]{2})?(?=\/|$)/i, '') || '/';
+        var meta = (window.ShopifyAnalytics && window.ShopifyAnalytics.meta) || {};
+        page.type = pageType(path); page.path = path.slice(0, 200);
+        if (page.type === 'product' && meta.product) {
+            var ot = document.querySelector('meta[property="og:title"]');
+            page.productId = str(meta.product.id, 40);
+            page.title = str((ot && ot.content) || document.title, 80);
+        }
+        try { lastVariant = new URLSearchParams(location.search).get('variant'); } catch (e) {}
+        var input = function () { eng.lastInput = Date.now(); };
+        ['scroll', 'mousemove', 'keydown', 'touchstart', 'pointerdown'].forEach(function (ev) { window.addEventListener(ev, input, { passive: true, capture: true }); });
+        document.addEventListener('click', onSignalClick, true);
+        document.addEventListener('change', onSignalChange, true);
+        document.addEventListener('copy', onCopy, true);
+        document.addEventListener('play', function (e) { if (e.target && e.target.tagName === 'VIDEO' && page.type === 'product' && !e.target.autoplay && !e.target.muted) signal('video_played'); }, true);
+        // The pointer leaves through the top of the window: about to close the tab or go back.
+        document.addEventListener('mouseout', function (e) {
+            if (e.relatedTarget || e.clientY > 0 || Date.now() - eng.started < 5000) return;
+            signal('exit_intent', { after_ms: eng.active });
+        });
+        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { eng.returns++; eng.lastInput = Date.now(); } });
+        setInterval(tick, 1000);
+        // Review widgets and accordions are often drawn after the page loads.
+        setTimeout(function () { findSections(); checkStock(); }, 1500);
+        setTimeout(findSections, 5000);
+        if (page.type === 'searchresults') setTimeout(function () {
+            var main = q('main, #MainContent, [role="main"]') || document.body;
+            var t = main ? String(main.innerText || '').slice(0, 4000).toLowerCase() : '';
+            if (!/(no results|0 results|no products found|did not match|nothing found|couldn.t find|no matches)/.test(t)) return;
+            var sq = null;
+            try { sq = new URLSearchParams(location.search).get('q'); } catch (e) {}
+            signal('search_no_results', { query: str(sq, 100) });
+        }, 1500);
+    }
+
     // ------------------------------------------------------------ start
     function start() {
         waitForConsent();
@@ -480,9 +748,11 @@
         watchCart();
         watchCheckout();
         watchCheckoutProviders();
+        try { watchSignals(); } catch (e) { /* never break the page */ }
         if (cookie('cart')) checkCart();
-        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flush(true); });
-        window.addEventListener('pagehide', function () { flush(true); });
+        // Leaving (or switching tabs): the page report goes out with whatever is still queued.
+        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') { reportEngagement(); flush(true); } });
+        window.addEventListener('pagehide', function () { reportEngagement(); flush(true); });
     }
 
     window.RetnerEvents = {
@@ -490,7 +760,10 @@
         vid: function () { return consent ? vid(true) : null; },
         // Events from the theme or our popups: RetnerEvents.track('popup_shown', {...}).
         // A name outside the standard set is sent as "custom_<name>".
-        track: function (type, props) { track(eventName(type), props && typeof props === 'object' ? props : {}); }
+        track: function (type, props) { track(eventName(type), props && typeof props === 'object' ? props : {}); },
+        // A behaviour the theme knows about and this script cannot see, e.g. a size chart
+        // in a custom popup: RetnerEvents.signal('size_chart_opened'). Kinds: see personas.js.
+        signal: function (kind, props) { if (/^[a-z_]{3,40}$/.test(String(kind || ''))) signal(String(kind), props && typeof props === 'object' ? props : null, 'api'); }
     };
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
