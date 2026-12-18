@@ -62,6 +62,12 @@ export const action = async ({ request }) => {
     if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not save. Please try again." });
     return json({ ok: true, message: enabled ? "Shopper login is on." : "Shopper login is off." });
   }
+  if (intent === "icon") {
+    const replace_icon = form.get("on") === "true";
+    const r = await backendFetch(session.shop, "/my-store/pass/settings", { method: "PUT", body: { replace_icon } });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not save. Please try again." });
+    return json({ ok: true, message: replace_icon ? "The account icon now opens the login popup." : "Your theme's own account icon is back." });
+  }
   return json({ ok: false, message: "Unknown action." });
 };
 
@@ -111,7 +117,7 @@ export default function PassPage() {
               <InlineStack align="space-between" blockAlign="center" gap="300">
                 <BlockStack gap="100">
                   <InlineStack gap="200" blockAlign="center"><Text variant="headingMd" as="h3">Login with a one-time code</Text>{status}</InlineStack>
-                  <Text as="p" tone="subdued">The account icon in your theme opens a small popup: mobile number, then a 6-digit code on WhatsApp or SMS. After that the shopper sees their account page.</Text>
+                  <Text as="p" tone="subdued">A small popup: mobile number, then a 6-digit code on WhatsApp or SMS. After that the shopper sees their account page. Off until you turn it on.</Text>
                 </BlockStack>
                 {data && data.unlocked && (
                   <Button variant={settings.enabled ? "secondary" : "primary"} loading={busy === "toggle"} onClick={() => send({ intent: "toggle", enabled: String(!settings.enabled) })}>
@@ -119,9 +125,26 @@ export default function PassPage() {
                   </Button>
                 )}
               </InlineStack>
+              <InlineStack align="space-between" blockAlign="center" gap="300">
+                <BlockStack gap="100">
+                  <InlineStack gap="200" blockAlign="center">
+                    <Text variant="headingSm" as="h4">Replace the account icon</Text>
+                    {settings.replace_icon ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>}
+                  </InlineStack>
+                  <Text as="p" tone="subdued">On: the account icon in your theme header becomes the Retner icon and opens the login popup. Off: your theme's icon and Shopify's own login stay as they are, and the popup opens only from links to #retner-pass.</Text>
+                </BlockStack>
+                {data && data.unlocked && (
+                  <Button loading={busy === "icon"} onClick={() => send({ intent: "icon", on: String(!settings.replace_icon) })}>
+                    {settings.replace_icon ? "Turn off" : "Turn on"}
+                  </Button>
+                )}
+              </InlineStack>
+              {settings.enabled && !settings.replace_icon && (
+                <Banner tone="info"><p>Login is on, but nothing on your store opens it yet. Turn on the account icon here, or link a menu item or button to #retner-pass.</p></Banner>
+              )}
               <List>
                 <List.Item>The Retner app embed must be on in your theme. <Button variant="plain" onClick={() => window.open(themeUrl, "_blank")}>Open theme editor</Button></List.Item>
-                <List.Item>Icon, colours, texts and the consent box are in the dashboard under <b>Shopper login</b>.</List.Item>
+                <List.Item>Popup design, colours, texts, your own HTML and the consent box are in the dashboard under <b>Shopper login</b>.</List.Item>
                 <List.Item>Account page: <Button variant="plain" onClick={() => window.open(accountUrl, "_blank")}>{accountUrl.replace("https://", "")}</Button></List.Item>
               </List>
             </BlockStack>
