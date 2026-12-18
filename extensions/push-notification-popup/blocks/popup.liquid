@@ -90,6 +90,16 @@
   #retnerPushRoot .rp-success .rp-success-title { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
   #retnerPushRoot .rp-success .rp-success-msg { font-size: 14px; opacity: .85; margin: 0 0 18px; }
   #retnerPushRoot .rp-hidden { display: none !important; }
+  /* Phones, "slim bar at the top": one line above the store's own top bar (the page is moved down by its height). */
+  #retnerPushRoot .rp-mbar-row { display: none; }
+  #retnerPushRoot .rp.rp-mbar { top: 0; left: 0; right: 0; bottom: auto; width: auto; max-width: none; transform: none; border-radius: 0; box-shadow: 0 2px 10px rgba(0,0,0,.14); }
+  #retnerPushRoot .rp.rp-mbar.active { animation: rpDown .35s ease-out; }
+  #retnerPushRoot .rp.rp-mbar > *:not(.rp-mbar-row) { display: none !important; }
+  #retnerPushRoot .rp-mbar .rp-mbar-row { display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top, 0px)) 8px 8px 14px; }
+  #retnerPushRoot .rp-mbar-bell { font-size: 17px; flex: none; }
+  #retnerPushRoot .rp-mbar-text { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: inherit; }
+  #retnerPushRoot .rp-mbar .rp-allow { flex: none; padding: 8px 16px; font-size: 13px; border-radius: 999px; white-space: nowrap; }
+  #retnerPushRoot .rp-mbar-x { flex: none; width: 30px; height: 30px; border: 0; background: transparent; color: inherit; opacity: .6; font-size: 14px; line-height: 1; cursor: pointer; padding: 0; font-family: inherit; }
   /* Phones: every layout becomes a sheet from the bottom edge. */
   @media (max-width: 768px) {
     #retnerPushRoot .rp, #retnerPushRoot .rp.rp-corner, #retnerPushRoot .rp.rp-center, #retnerPushRoot .rp.rp-sheet { left: 0; right: 0; bottom: 0; top: auto; transform: none; width: auto; max-width: none; border-radius: var(--rp-radius) var(--rp-radius) 0 0; }
@@ -165,6 +175,12 @@
 
   <!-- 1. Subscribe popup -->
   <div id="retnerPushPopup" class="rp rp-corner" role="dialog" aria-label="Notification permission">
+    <div class="rp-mbar-row" id="retnerMobileBar">
+      <span class="rp-mbar-bell rp-hidden" id="retnerBarBell" aria-hidden="true">🔔</span>
+      <span class="rp-mbar-text" id="retnerBarText"></span>
+      <button class="rp-allow" id="retnerBarAllow" onclick="handleRetnerAllow()">Allow</button>
+      <button class="rp-mbar-x" onclick="handleRetnerClose()" aria-label="Close">✕</button>
+    </div>
     <div class="rp-ribbon" id="retnerPopupRibbon"></div>
     <div class="rp-head rp-band" id="retnerPopupHead">
       <img class="rp-logo" id="retnerPopupLogo" src="{% if block.settings.logo_url != blank %}{{ block.settings.logo_url }}{% else %}https://push-retner.vercel.app/logo.png{% endif %}" alt="" onerror="this.src='https://push-retner.vercel.app/logo.png'">
@@ -320,7 +336,10 @@
     function applyPush(d) {
       var p = $('retnerPushPopup'); if (!p) return;
       vars(p, d);
-      p.className = 'rp rp-' + d.layout + (d.position === 'left' ? ' rp-left' : '');
+      // Phones can get one slim bar at the top instead. iPhones outside the home-screen app need the "how to" steps, which do not fit a bar.
+      barMode = !!(isMobile && d.mobile_layout === 'topbar' && !(isIOS && !isStandalone));
+      p.className = barMode ? 'rp rp-mbar' : 'rp rp-' + d.layout + (d.position === 'left' ? ' rp-left' : '');
+      $('retnerBarText').textContent = d.mobile_text || d.title || ''; $('retnerBarAllow').textContent = d.mobile_button || 'Allow'; $('retnerBarBell').classList.toggle('rp-hidden', !d.show_bell);
       $('retnerPopupHead').className = 'rp-head rp-' + (d.header || 'band');
       var logo = d.logo_url || storeLogo; if (logo) $('retnerPopupLogo').src = logo;
       $('retnerPopupTitle').textContent = d.title || '';
@@ -359,15 +378,43 @@
     // ---- subscribe popup
     var pushResolve = null;
     function pushEnded() { if (pushResolve) { var r = pushResolve; pushResolve = null; r(); } }
+    // The slim bar on phones sits above the store's own top bar: the page moves down by the bar's height, and
+    // headers that stick to the top of the screen are moved down with it. Everything is put back when it closes.
+    var barMode = false, barPad = null, barMoved = [];
+    function barRestore() {
+      if (barPad) { if (barPad[0]) document.documentElement.style.setProperty('padding-top', barPad[0], barPad[1]); else document.documentElement.style.removeProperty('padding-top'); barPad = null; }
+      barMoved.forEach(function (m) { if (m[1]) m[0].style.setProperty('top', m[1], m[2]); else m[0].style.removeProperty('top'); });
+      barMoved = [];
+    }
+    function barPush(p) {
+      barRestore();
+      var hgt = p.offsetHeight, root = document.documentElement, list, i, el, st, r;
+      if (!hgt) return;
+      barPad = [root.style.getPropertyValue('padding-top'), root.style.getPropertyPriority('padding-top')];
+      root.style.setProperty('padding-top', hgt + 'px', 'important');
+      try {
+        list = document.querySelectorAll('header, [class*="header"], [id*="header"], [class*="sticky"], [class*="announcement"]');
+        for (i = 0; i < list.length && i < 300; i++) {
+          el = list[i]; if (el.closest('#retnerPushRoot')) continue;
+          st = window.getComputedStyle(el);
+          if ((st.position !== 'sticky' && st.position !== 'fixed') || parseFloat(st.top) !== 0) continue;
+          r = el.getBoundingClientRect();
+          if (r.width < window.innerWidth * 0.9 || (st.position === 'fixed' && r.height > 200)) continue;   // side menus and full-screen layers stay where they are
+          barMoved.push([el, el.style.getPropertyValue('top'), el.style.getPropertyPriority('top')]);
+          el.style.setProperty('top', hgt + 'px', 'important');
+        }
+      } catch (e) {}
+    }
+    window.addEventListener('resize', function () { var p = $('retnerPushPopup'); if (barMode && p && p.classList.contains('active')) barPush(p); });
     function showPush() {
       var p = $('retnerPushPopup'); if (!p) return;
-      p.classList.add('active'); if (push.layout === 'center') shade(true, 'push');
+      p.classList.add('active'); if (barMode) barPush(p); else if (push.layout === 'center') shade(true, 'push');
       sessionStorage.setItem('retnerPopupShown', 'true');
-      rt('popup_shown', { popup: 'push', layout: push.layout || null });
+      rt('popup_shown', { popup: 'push', layout: barMode ? 'mobile_bar' : (push.layout || null) });
     }
-    window.__retnerHidePopup = function () { var p = $('retnerPushPopup'); if (p && p.classList.contains('active')) rt('popup_closed', { popup: 'push' }); if (p) p.classList.remove('active'); shade(false, 'push'); pushEnded(); };
+    window.__retnerHidePopup = function () { var p = $('retnerPushPopup'); if (p && p.classList.contains('active')) rt('popup_closed', { popup: 'push' }); if (p) p.classList.remove('active'); barRestore(); shade(false, 'push'); pushEnded(); };
     window.__retnerShowSuccess = function () {
-      if (push.layout === 'center' && push.success_title) {
+      if (!barMode && push.layout === 'center' && push.success_title) {
         $('retnerDefaultBody').style.display = 'none'; $('retnerIosGuide').style.display = 'none'; $('retnerSuccessBody').style.display = 'block';
         $('retnerPushPopup').classList.add('active'); shade(true, 'push'); return true;
       }

@@ -373,6 +373,16 @@ export default function PopupsPage() {
                       <RangeSlider label={`"Later" hides it for · ${s.later_days} day${s.later_days === 1 ? "" : "s"}`} min={0} max={30} value={s.later_days} onChange={(v) => set("later_days", v)} />
                       <Checkbox label="Animated bell" checked={!!s.show_bell} onChange={(v) => set("show_bell", v)} />
                       <Checkbox label="Hide on mobile phones" checked={!!s.hide_mobile} onChange={(v) => set("hide_mobile", v)} helpText="Phones skip this popup; the lead popup still shows there as usual." />
+                      {!s.hide_mobile && (
+                        <Select label="On phones, show it as" options={[{ label: "A sheet from the bottom", value: "sheet" }, { label: "A slim bar at the very top", value: "topbar" }]} value={s.mobile_layout || "sheet"} onChange={(v) => set("mobile_layout", v)}
+                          helpText="The bar sits above your store's own top bar and moves the page down while it shows." />
+                      )}
+                      {!s.hide_mobile && s.mobile_layout === "topbar" && (
+                        <InlineGrid columns={2} gap="200">
+                          <TextField label="Text on the bar" value={s.mobile_text || ""} onChange={(v) => set("mobile_text", v)} maxLength={70} autoComplete="off" />
+                          <TextField label="Button on the bar" value={s.mobile_button || ""} onChange={(v) => set("mobile_button", v)} maxLength={14} autoComplete="off" />
+                        </InlineGrid>
+                      )}
                     </>
                   )}
                   {kind === "lead" && (

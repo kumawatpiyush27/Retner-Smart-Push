@@ -158,13 +158,29 @@
         var list = document.querySelectorAll('[data-retner-pass-added]'), i, top;
         for (i = 0; i < list.length; i++) { top = list[i].__retnerWrap || list[i]; if (top.parentNode) top.parentNode.removeChild(top); }
     }
-    var placedAgain = 0;
+    // Is one of the theme's own account icons really visible in the header bar (not in a closed menu or drawer)?
+    function themeIconShown() {
+        var mine = document.querySelectorAll('[data-retner-pass-icon]'), i, el, r, st;
+        for (i = 0; i < mine.length; i++) {
+            el = mine[i];
+            if (el.closest('[data-retner-pass-added]') || !inHeader(el)) continue;
+            if (!el.parentNode || el.parentNode.closest('dialog, [role="dialog"], [aria-hidden="true"], [class*="drawer"], [class*="Drawer"], [class*="sidebar"], [class*="Sidebar"], [class*="menu-drawer"], details:not([open])')) continue;
+            r = el.getBoundingClientRect();
+            if (!r.width || !r.height) continue;   // display:none somewhere above it
+            if (r.right <= 0 || r.left >= (window.innerWidth || document.documentElement.clientWidth)) continue;   // parked off screen
+            try { st = window.getComputedStyle(el); if (st.visibility === 'hidden' || st.opacity === '0') continue; } catch (e) { /* keep it */ }
+            return true;
+        }
+        return false;
+    }
+    var placedAgain = 0, recheck = null;
     function addIcon() {
-        var added = document.querySelector('[data-retner-pass-added]'), mine, list, i, el, ref = null, anchor, link, wrap, cls, size;
+        var added = document.querySelector('[data-retner-pass-added]'), list, i, el, ref = null, anchor, link, wrap, cls, size;
+        // The theme's own account icon (already replaced) is on screen: ours is not needed. Many themes hide theirs on
+        // phones (it moves into the menu), so "on screen" is checked each time, not "is in the page".
+        if (themeIconShown()) { if (added) removeAdded(); return; }
         if (added && shown(added)) return;
         if (added) { if (++placedAgain > 5) return; removeAdded(); }   // the header changed (phone / desktop layout): place it again, a few times at most
-        mine = document.querySelectorAll('[data-retner-pass-icon]');
-        for (i = 0; i < mine.length; i++) if (inHeader(mine[i]) && !mine[i].closest('[data-retner-pass-added]')) return;   // the theme has its own account icon, already replaced
         list = document.querySelectorAll(CART);
         for (i = 0; i < list.length && !ref; i++) {
             el = list[i];
@@ -186,6 +202,8 @@
             link.__retnerWrap = wrap;
         }
         anchor.parentNode.insertBefore(wrap, anchor);
+        // A header that fades its own icon in late: look again, so the two never sit side by side.
+        if (!recheck) recheck = setTimeout(function () { recheck = null; swapIcons(); }, 1500);
     }
     function swapIcons() {
         if (!takesOver()) return;
@@ -974,11 +992,7 @@
                     track ? h('a', { class: 'btn small', href: track, target: '_blank', rel: 'noopener', text: trackUrl ? 'Track order' : 'View order' }) : null])])]);
     }
 
-    function drawAccount(state) {
-        var p = state.profile, access = state.access || {}, addresses = state.addresses || [], orders = state.orders || [];
-        var wrap = accountView.wrap;
-        wrap.textContent = '';
-        var initials = ((p.first_name || '').charAt(0) + (p.last_name || '').charAt(0)).toUpperCase();
+    function avatarEl(initials) {
         var avatar = h('div', { class: 'avatar', text: initials });
         if (!initials) {   // no name yet: a plain person shape
             var ns = 'http://www.w3.org/2000/svg', pic = document.createElementNS(ns, 'svg'), shape = document.createElementNS(ns, 'path');
@@ -986,6 +1000,44 @@
             shape.setAttribute('d', 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z'); shape.setAttribute('fill', 'currentColor');
             pic.appendChild(shape); avatar.appendChild(pic);
         }
+        return avatar;
+    }
+
+    // Logged in with the number alone (login codes are off). The same page, filled only with what this shopper
+    // typed on this device: the number was not checked, so nothing of a saved contact (orders, addresses, name) is read.
+    function quickName() { var s = session(), k = known(); return String((s && s.n) || (k && k.n) || '').slice(0, 40); }
+    function editQuickName() {
+        dialog('Your name', function (body, close) {
+            var first = field('First name', { type: 'text', autocomplete: 'given-name', maxlength: '40', value: quickName() });
+            var err = h('div', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+            body.appendChild(h('form', { novalidate: true, onsubmit: function (e) {
+                e.preventDefault();
+                var name = first.input.value.trim().slice(0, 40);
+                if (!name) { err.textContent = 'Enter your first name.'; return; }
+                var s = session(); if (s) { s.n = name; write(TOKEN_KEY, s); } rememberName(name);
+                close(); toast('Name saved'); drawQuickAccount();
+            } }, [first.el, err, h('div', { class: 'dact' }, btn)]));
+        });
+    }
+    function drawQuickAccount() {
+        var k = known(), name = quickName(), wrap = accountView.wrap, number = k ? masked(k) : '';
+        wrap.textContent = '';
+        wrap.appendChild(h('div', { class: 'top' }, [avatarEl(name.charAt(0).toUpperCase()),
+            h('div', { class: 'grow' }, [h('h1', { text: name ? 'Welcome, ' + name : 'Welcome' }), number ? h('p', { text: number }) : null]),
+            h('button', { class: 'btn ghost small', type: 'button', text: 'Log out', onclick: logout })]));
+        var left = h('div', { class: 'col' }), right = h('div', { class: 'col' });
+        left.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, h('h2', { text: 'Profile' })),
+            h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Name' }), h('div', { class: 'v', text: name || 'Not added yet' })]), h('button', { class: 'link', type: 'button', text: name ? 'Edit' : 'Add', onclick: editQuickName })]),
+            number ? h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Mobile' }), h('div', { class: 'v', text: number })])]) : null]));
+        right.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: 'You are logged in. Keep shopping.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Continue shopping' })])));
+        wrap.appendChild(h('div', { class: 'grid' }, [left, right]));
+    }
+
+    function drawAccount(state) {
+        var p = state.profile, access = state.access || {}, addresses = state.addresses || [], orders = state.orders || [];
+        var wrap = accountView.wrap;
+        wrap.textContent = '';
+        var avatar = avatarEl(((p.first_name || '').charAt(0) + (p.last_name || '').charAt(0)).toUpperCase());
         wrap.appendChild(h('div', { class: 'top' }, [avatar,
             h('div', { class: 'grow' }, [h('h1', { text: p.first_name ? 'Welcome, ' + p.first_name : 'Welcome' }), h('p', { text: p.phone })]),
             h('button', { class: 'btn ghost small', type: 'button', text: 'Log out', onclick: logout })]));
@@ -1081,15 +1133,9 @@
             return;
         }
         if (!session().t) {
-            // Logged in with the number alone: it was not checked with a code, so nothing private is shown.
-            var k = known();
+            // Logged in with the number alone: the account page with what this device knows, nothing of a saved contact.
             accountView.state = null;
-            wrapEl.textContent = '';
-            wrapEl.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [
-                h('p', { text: k ? 'You are logged in with ' + masked(k) + '.' : 'You are logged in.' }),
-                h('p', { class: 'muted', text: 'Your orders and addresses show here once this store checks mobile numbers with a code. That keeps them safe from anyone who knows your number.' }),
-                h('a', { class: 'btn', href: '/', text: 'Keep shopping' }),
-                h('p', {}, h('button', { class: 'link', type: 'button', text: 'Log out', onclick: logout }))])));
+            drawQuickAccount();
             return;
         }
         loadAccount();
