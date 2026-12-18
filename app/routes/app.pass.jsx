@@ -87,7 +87,7 @@ export default function PassPage() {
   const status = !data ? <Badge>Unknown</Badge>
     : !data.unlocked ? <Badge tone="attention">Needs the Growth plan</Badge>
     : !settings.enabled ? <Badge>Off</Badge>
-    : data.running ? <Badge tone="success">Live</Badge> : <Badge tone="attention">On · waiting for a code channel</Badge>;
+    : data.running ? (data.test_only ? <Badge tone="attention">Live · test number only</Badge> : <Badge tone="success">Live</Badge>) : <Badge tone="attention">On · waiting for a code channel</Badge>;
   const fullAccess = access.customers && access.orders;
 
   return (
@@ -103,9 +103,14 @@ export default function PassPage() {
                 <p>It collects verified phone numbers, like the lead popup. Your settings are kept and go live when you upgrade.</p>
               </Banner>
             )}
-            {data && !canSend && (
+            {data && !canSend && !data.test_only && (
               <Banner tone="info" title="Codes cannot be sent yet">
                 <p>The Retner team is still connecting WhatsApp and SMS for login codes. Until then the login stays hidden on your store.</p>
+              </Banner>
+            )}
+            {data && !canSend && data.test_only && (
+              <Banner tone="info" title="Test mode: only the Retner test number can log in">
+                <p>WhatsApp and SMS are not connected for login codes yet, so other shoppers see “Login codes cannot be sent right now”. It works for everyone once a code channel is connected.</p>
               </Banner>
             )}
           </BlockStack>
@@ -131,7 +136,7 @@ export default function PassPage() {
                     <Text variant="headingSm" as="h4">Replace the account icon</Text>
                     {settings.replace_icon ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>}
                   </InlineStack>
-                  <Text as="p" tone="subdued">On: the account icon in your theme header becomes the Retner icon and opens the login popup. Off: your theme's icon and Shopify's own login stay as they are, and the popup opens only from links to #retner-pass.</Text>
+                  <Text as="p" tone="subdued">On: the account icon in your theme header becomes the Retner icon and opens the login popup. If your header has no account icon, it is added next to the cart. Off: your theme's icon and Shopify's own login stay as they are, and the popup opens only from links to #retner-pass.</Text>
                 </BlockStack>
                 {data && data.unlocked && (
                   <Button loading={busy === "icon"} onClick={() => send({ intent: "icon", on: String(!settings.replace_icon) })}>

@@ -108,6 +108,46 @@
         if (!size) size = parseInt(old.getAttribute('width') || old.getAttribute('height') || '0', 10);
         return Math.min(40, Math.max(18, size || 22));
     }
+    // A theme whose header has no account icon at all (for example when Shopify's "show login links" is
+    // off): ours is added just before the cart icon, with the cart link's own classes so it sits in line.
+    var CART = 'a[href$="/cart"], a[href*="/cart?"], a[href*="/cart#"], [aria-controls*="cart"], [aria-controls*="Cart"], #cart-icon-bubble, button[class*="cart"], a[class*="cart"]';
+    function shown(el) { return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+    function plainClasses(el) {
+        return String(el.getAttribute('class') || '').split(/\s+/).filter(function (c) { return c && !/cart|bubble|count|bag|basket|drawer|toggle|open|active|js-/i.test(c); }).join(' ');
+    }
+    function removeAdded() {
+        var list = document.querySelectorAll('[data-retner-pass-added]'), i, top;
+        for (i = 0; i < list.length; i++) { top = list[i].__retnerWrap || list[i]; if (top.parentNode) top.parentNode.removeChild(top); }
+    }
+    var placedAgain = 0;
+    function addIcon() {
+        var added = document.querySelector('[data-retner-pass-added]'), mine, list, i, el, ref = null, anchor, link, wrap, cls, size;
+        if (added && shown(added)) return;
+        if (added) { if (++placedAgain > 5) return; removeAdded(); }   // the header changed (phone / desktop layout): place it again, a few times at most
+        mine = document.querySelectorAll('[data-retner-pass-icon]');
+        for (i = 0; i < mine.length; i++) if (inHeader(mine[i]) && !mine[i].closest('[data-retner-pass-added]')) return;   // the theme has its own account icon, already replaced
+        list = document.querySelectorAll(CART);
+        for (i = 0; i < list.length && !ref; i++) {
+            el = list[i];
+            if (!el.closest('header, [class*="header"], [class*="Header"], [id*="header"], [id*="Header"]')) continue;
+            if (el.closest('footer, dialog, [role="dialog"], [class*="drawer"], [class*="Drawer"], [class*="footer"], [class*="Footer"]')) continue;
+            if (shown(el) && el.querySelector('svg, img')) ref = el;
+        }
+        if (!ref) return;
+        // The cart link may sit alone inside a wrapper (an <li>, a <div>): the new icon gets the same kind of wrapper.
+        anchor = ref;
+        for (i = 0; i < 2 && anchor.parentNode && anchor.parentNode.children.length === 1 && anchor.parentNode !== document.body; i++) anchor = anchor.parentNode;
+        size = Math.min(24, iconSize(ref.querySelector('svg, img')));
+        cls = plainClasses(ref);
+        link = h('a', { href: ACCOUNT_URL, class: cls || null, 'aria-label': 'Account', 'data-retner-pass-login': true, 'data-retner-pass-added': true,
+            style: 'display:inline-flex;align-items:center;justify-content:center;color:inherit;text-decoration:none' }, iconSvg(size));
+        wrap = link;
+        if (anchor !== ref) {
+            wrap = h(anchor.tagName.indexOf('-') === -1 ? anchor.tagName.toLowerCase() : 'div', { class: plainClasses(anchor) || null }, link);
+            link.__retnerWrap = wrap;
+        }
+        anchor.parentNode.insertBefore(wrap, anchor);
+    }
     function swapIcons() {
         if (!takesOver()) return;
         var list = document.querySelectorAll(LINKS), i, a, old;
@@ -130,8 +170,10 @@
             a.style.display = 'none';
             a.parentNode.insertBefore(link, a.nextSibling);
         }
+        addIcon();
     }
     function restoreIcons() {
+        removeAdded();
         var list = document.querySelectorAll('[data-retner-pass], shopify-account'), i, a, mine;
         for (i = 0; i < list.length; i++) {
             a = list[i];
@@ -147,6 +189,9 @@
         observer.observe(document.body, { childList: true, subtree: true });
     }
     function unwatch() { if (observer) { observer.disconnect(); observer = null; } }
+    // Themes swap their header between a phone and a desktop layout: check the icon again after a resize.
+    var resizeTimer = null;
+    window.addEventListener('resize', function () { if (resizeTimer) clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { resizeTimer = null; swapIcons(); }, 300); });
 
     function go() {
         if (session()) { if (accountEl()) window.scrollTo(0, 0); else location.href = ACCOUNT_URL; return; }
