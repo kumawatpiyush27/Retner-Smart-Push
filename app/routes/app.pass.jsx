@@ -87,7 +87,7 @@ export default function PassPage() {
   const status = !data ? <Badge>Unknown</Badge>
     : !data.unlocked ? <Badge tone="attention">Needs the Growth plan</Badge>
     : !settings.enabled ? <Badge>Off</Badge>
-    : data.running ? (data.test_only ? <Badge tone="attention">Live · test number only</Badge> : <Badge tone="success">Live</Badge>) : <Badge tone="attention">On · waiting for a code channel</Badge>;
+    : data.running ? (data.no_code ? <Badge tone="attention">Live · no code needed</Badge> : data.test_only ? <Badge tone="attention">Live · test number only</Badge> : <Badge tone="success">Live</Badge>) : <Badge tone="attention">On · waiting for a code channel</Badge>;
   const fullAccess = access.customers && access.orders;
 
   return (
@@ -103,12 +103,17 @@ export default function PassPage() {
                 <p>It collects verified phone numbers, like the lead popup. Your settings are kept and go live when you upgrade.</p>
               </Banner>
             )}
-            {data && !canSend && !data.test_only && (
+            {data && data.no_code && (
+              <Banner tone="info" title="Shoppers log in with just their number for now">
+                <p>The Retner team has not connected WhatsApp or SMS for login codes yet, so no code is sent. Each number is saved in your contacts, but it is not checked, so the account page shows no orders or addresses. Once codes are connected, the popup asks for the code by itself.</p>
+              </Banner>
+            )}
+            {data && !canSend && !data.test_only && !data.no_code && (
               <Banner tone="info" title="Codes cannot be sent yet">
                 <p>The Retner team is still connecting WhatsApp and SMS for login codes. Until then the login stays hidden on your store.</p>
               </Banner>
             )}
-            {data && !canSend && data.test_only && (
+            {data && !canSend && data.test_only && !data.no_code && (
               <Banner tone="info" title="Test mode: only the Retner test number can log in">
                 <p>WhatsApp and SMS are not connected for login codes yet, so other shoppers see “Login codes cannot be sent right now”. It works for everyone once a code channel is connected.</p>
               </Banner>

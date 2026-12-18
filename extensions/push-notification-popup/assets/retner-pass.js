@@ -61,11 +61,15 @@
     function accent() { return cfg && /^#[0-9a-f]{6}$/i.test(cfg.accent || '') ? cfg.accent : '#111827'; }
 
     // ------------------------------------------------------------ session
+    // Two kinds. With a code: { t: token, exp, n }, a real login that opens the account page. Without a code
+    // (the store has no code channel yet): { q: 1, exp, n }, remembered on this browser only; the number was
+    // not proven, so there is no token and the account page shows no orders or addresses.
     function session() {
         var s = read(TOKEN_KEY);
-        if (!s || !s.t) return null;
+        if (!s) return null;
         if (s.exp && new Date(s.exp).getTime() < Date.now()) { write(TOKEN_KEY, null); return null; }
-        return s;
+        if (s.q) return cfg && cfg.no_code ? s : null;   // counts only while the store runs without codes
+        return s.t ? s : null;
     }
     // Our popup and account page live in a shadow root, so their <div> has no children of its own. Themes built on
     // Dawn hide every empty <div> (div:empty{display:none}), which hid the whole popup: the inline rule wins over that.
@@ -76,6 +80,7 @@
     }
     function setSession(token, expires, profile) { write(TOKEN_KEY, { t: token, exp: expires, n: (profile && profile.first_name) || '' }); }
     function clearSession() { write(TOKEN_KEY, null); }
+    function setQuick(name) { write(TOKEN_KEY, { q: 1, exp: new Date(Date.now() + 30 * 86400000).toISOString(), n: String(name || '').slice(0, 40) }); }
 
     // The number that last logged in on this device ({ c: country, d: digits, cc: '+91', n: first name }), for "Welcome back".
     function known() {
@@ -556,23 +561,49 @@
         var data = { country: k.c, digits: k.d, phone: k.cc + k.d, consent: false, back: true };
         var other = h('button', { class: 'link', type: 'button', text: 'Use another number', onclick: function () {
             forget();
-            if (s) { clearSession(); api('logout', { token: s.t }); }
+            if (s) { clearSession(); if (s.t) api('logout', { token: s.t }); }
             count('view'); phoneStep({});
         } });
         paint(h('form', { novalidate: true, onsubmit: function (e) {
             e.preventDefault();
             if (s) { closeLogin('done'); return; }
-            btn.disabled = true; btn.textContent = 'Sending code\u2026'; err.textContent = '';
-            api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
-                if (!modal) return;
-                if (r.data.success) { track('popup_submitted', { popup: 'login', step: 'welcome', via: r.data.via }); codeStep(data, r.data); return; }
-                btn.disabled = false; btn.textContent = 'Continue as ' + masked(k); err.textContent = sendError(r);
-            });
+            btn.disabled = true; btn.textContent = cfg.no_code ? 'One moment\u2026' : 'Sending code\u2026'; err.textContent = '';
+            enter(data, 'welcome', function (r) { btn.disabled = false; btn.textContent = 'Continue as ' + masked(k); err.textContent = sendError(r); });
         } }, [
             cfg.html ? null : popHead(cfg, iconSvg(26), (w.title || 'Welcome back') + name, s ? 'You are logged in with this number.' : 'Log in again with the number you used last time.'),
             cfg.html ? h('h2', { text: (w.title || 'Welcome back') + name }) : null,
             err, btn, h('div', { class: 'links' }, other), brandFoot()]));
         setTimeout(function () { try { btn.focus(); } catch (e) {} }, 60);
+    }
+
+    // The number is in. A store with a code channel sends the code; a store without one yet lets the shopper in
+    // with the number alone. "code_needed" from that means a code is wanted after all (a channel was connected
+    // a moment ago, or this is the Retner test number), so the code is asked for.
+    function enter(data, step, failed) {
+        var withCode = function () {
+            api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
+                if (!modal) return;
+                if (r.data.success) { track('popup_submitted', { popup: 'login', step: step, via: r.data.via }); codeStep(data, r.data); return; }
+                failed(r);
+            });
+        };
+        if (!cfg.no_code) { withCode(); return; }
+        api('quick', { phone: data.phone, country: data.country, consent: data.consent, name: data.name || undefined, back: data.back === true, vid: visitorId(), page: location.pathname }).then(function (r) {
+            if (!modal) return;
+            if (r.data.success && r.data.quick) { track('popup_submitted', { popup: 'login', step: step, via: 'none' }); quickIn(r.data, data); return; }
+            if (r.data.code === 'code_needed') { withCode(); return; }
+            failed(r);
+        });
+    }
+    function quickIn(res, data) {
+        var name = String(res.first_name || '').slice(0, 40);
+        setQuick(name);
+        remember(data, { first_name: name });
+        mark('return', today()); mark('greet', today());
+        try { document.dispatchEvent(new CustomEvent('retner:login', { detail: { new_customer: false, verified: false } })); } catch (e) {}
+        setBody([h('div', { class: 'center' }, [h('div', { class: 'ok', text: '\u2713' }), h('h2', { text: name ? 'Welcome, ' + name : 'You are logged in' }), h('p', { text: 'You can keep shopping.' })])]);
+        modal.step = 'done';
+        setTimeout(function () { closeLogin('done'); if (accountEl()) renderAccount(); }, 900);
     }
 
     function phoneStep(keep) {
@@ -592,12 +623,8 @@
             var digits = input.value.replace(/\D/g, '').replace(/^0+/, ''), c = COUNTRIES.filter(function (x) { return x[0] === select.value; })[0] || COUNTRIES[0];
             if (c[0] === 'IN' ? !/^[6-9]\d{9}$/.test(digits) : digits.length < 6 || digits.length > 14) { err.textContent = 'Enter a valid mobile number.'; input.focus(); return; }
             var data = { country: c[0], digits: digits, phone: c[1] + digits, consent: consent ? consent.checked : false, name: name ? name.value.trim() : '' };
-            btn.disabled = true; btn.textContent = 'Sending code\u2026'; err.textContent = '';
-            api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
-                if (!modal) return;
-                if (r.data.success) { track('popup_submitted', { popup: 'login', step: 'phone', via: r.data.via }); codeStep(data, r.data); return; }
-                btn.disabled = false; btn.textContent = go; err.textContent = sendError(r);
-            });
+            btn.disabled = true; btn.textContent = cfg.no_code ? 'One moment\u2026' : 'Sending code\u2026'; err.textContent = '';
+            enter(data, 'phone', function (r) { btn.disabled = false; btn.textContent = go; err.textContent = sendError(r); });
         } }, [
             cfg.html ? null : popHead(cfg, iconSvg(26), cfg.title || 'Log in or sign up', cfg.subtitle || ''),
             name ? label('Name', true) : null, name,
@@ -731,7 +758,7 @@
     // Runs an account call; an expired login sends the shopper back to the login popup.
     function call(path, body, btn, err, busyText) {
         var s = session();
-        if (!s) { renderAccount(); return Promise.resolve(null); }
+        if (!s || !s.t) { renderAccount(); return Promise.resolve(null); }
         var text = btn ? btn.textContent : '';
         if (btn) { btn.disabled = true; if (busyText) btn.textContent = busyText; }
         if (err) err.textContent = '';
@@ -944,12 +971,12 @@
         var s = session();
         clearSession();
         var leave = function () { location.href = '/'; };
-        if (s) api('logout', { token: s.t }).then(leave); else leave();
+        if (s && s.t) api('logout', { token: s.t }).then(leave); else leave();
     }
 
     function loadAccount() {
         var s = session();
-        if (!s || !accountView) { renderAccount(); return; }
+        if (!s || !s.t || !accountView) { renderAccount(); return; }
         if (!accountView.state) { accountView.wrap.textContent = ''; accountView.wrap.appendChild(h('div', { class: 'col' }, [h('div', { class: 'skel' }), h('div', { class: 'skel' })])); }
         api('me', { token: s.t }).then(function (r) {
             if (!accountView) return;
@@ -996,6 +1023,18 @@
             openLogin();
             return;
         }
+        if (!session().t) {
+            // Logged in with the number alone: it was not checked with a code, so nothing private is shown.
+            var k = known();
+            accountView.state = null;
+            wrapEl.textContent = '';
+            wrapEl.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [
+                h('p', { text: k ? 'You are logged in with ' + masked(k) + '.' : 'You are logged in.' }),
+                h('p', { class: 'muted', text: 'Your orders and addresses show here once this store checks mobile numbers with a code. That keeps them safe from anyone who knows your number.' }),
+                h('a', { class: 'btn', href: '/', text: 'Keep shopping' }),
+                h('p', {}, h('button', { class: 'link', type: 'button', text: 'Log out', onclick: logout }))])));
+            return;
+        }
         loadAccount();
     }
 
@@ -1035,10 +1074,48 @@
     function cameBack() { if (cfg && cfg.enabled && (session() || known())) count('return'); }
 
     // ------------------------------------------------------------ start
+    // The store's own name and logo, for a popup whose merchant typed none. In order: what Shopify gives the
+    // theme (Settings > Brand), what the app saved from Shopify, then the logo picture in the theme's header.
+    function httpsUrl(u) { u = String(u || ''); if (u.indexOf('//') === 0) u = 'https:' + u; return /^https:\/\/[^\s"'<>]+$/i.test(u) && u.length < 600 ? u : ''; }
+    function headerLogo() {
+        var list = document.querySelectorAll('header img, [class*="header"] img, [id*="header"] img, [class*="Header"] img'), i, img, near, src;
+        for (i = 0; i < list.length && i < 40; i++) {
+            img = list[i];
+            near = img.closest('[class*="logo"], [class*="Logo"], [id*="logo"], [id*="Logo"]');
+            if (!near && !/logo/i.test(img.getAttribute('class') || '')) continue;
+            if (img.closest('footer, [class*="footer"], [class*="Footer"], [data-retner-pass-modal]') || !shown(img)) continue;
+            src = httpsUrl(img.currentSrc || img.src);
+            if (src) return src;
+        }
+        return '';
+    }
+    function withShop(c) {
+        if (!c) return c;
+        var shop = window.__retnerShop || {}, conf = window.__retnerConfig || {};
+        if (!c.brand_name) c.brand_name = String(shop.name || conf.store_name || '').slice(0, 40);
+        if (!c.logo && c.shop_logo !== false) firstThatLoads(c, [httpsUrl(shop.logo), httpsUrl(conf.store_logo), headerLogo()].filter(Boolean));
+        return c;
+    }
+    // A logo found by itself is used only once the picture has really loaded, so a dead link never shows as a broken image.
+    var logoOk = {};
+    function firstThatLoads(c, urls) {
+        if (!urls.length) return;
+        var u = urls[0];
+        if (logoOk[u]) { c.logo = u; return; }
+        try {
+            var im = new Image();
+            im.onload = function () { if (im.naturalWidth > 8) { logoOk[u] = true; if (!c.logo) c.logo = u; } else firstThatLoads(c, urls.slice(1)); };
+            im.onerror = function () { firstThatLoads(c, urls.slice(1)); };
+            im.src = u;
+        } catch (e) {}
+    }
+
     function configure(pass) {
         var next = pass && pass.enabled ? pass : null;
         write(CFG_KEY, next || { enabled: false });
-        cfg = next;
+        cfg = withShop(next);
+        var kept = read(TOKEN_KEY);
+        if (cfg && !cfg.no_code && kept && kept.q) clearSession();   // codes are on now: the number has to be proven
         if (cfg && cfg.replace_icon) { swapIcons(); watch(); } else { unwatch(); restoreIcons(); }
         if (!cfg && modal) closeLogin('done');
         if (accountEl()) renderAccount();
@@ -1056,12 +1133,12 @@
     function start() {
         var fresh = window.__retnerConfig, cached = read(CFG_KEY), settled = !!fresh;
         if (fresh) configure(fresh.pass);
-        else if (cached && cached.enabled) { cfg = cached; if (cfg.replace_icon) { swapIcons(); watch(); } if (accountEl()) renderAccount(); }   // nothing opens by itself from a remembered setting
+        else if (cached && cached.enabled) { cfg = withShop(cached); if (cfg.replace_icon) { swapIcons(); watch(); } if (accountEl()) renderAccount(); }   // nothing opens by itself from a remembered setting
         window.addEventListener('retner:config', function (e) { settled = true; configure(e.detail && e.detail.pass); });
         // The account page must not wait for the popup script: ask for the settings ourselves if nothing arrives.
         setTimeout(function () {
             if (settled) return;
-            fetch('/apps/push/config').then(function (r) { return r.json(); }).then(function (c) { if (!settled) configure(c && c.pass); }).catch(function () { if (!cfg && accountEl()) renderAccount(); });
+            fetch('/apps/push/config').then(function (r) { return r.json(); }).then(function (c) { if (!settled) { if (c && !window.__retnerConfig) window.__retnerConfig = c; configure(c && c.pass); } }).catch(function () { if (!cfg && accountEl()) renderAccount(); });
         }, accountEl() && !cfg ? 0 : 4000);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

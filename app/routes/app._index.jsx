@@ -81,6 +81,10 @@ export const loader = async ({ request }) => {
     if (result && result.length > 0) {
       isOnboarded = result[0].is_onboarded === true;
       savedLogo = result[0].logo_url || "";
+      // No logo saved yet: keep the store's own logo from Shopify (Settings > Brand), so the popups show it by default.
+      if (!savedLogo && brandLogo) {
+        try { await db.run(`UPDATE stores SET logo_url = $1 WHERE store_id = $2`, [brandLogo, shopHandle]); savedLogo = brandLogo; } catch (e) { /* read from Shopify again next time */ }
+      }
       const current = result[0].store_name;
       if (shopName && (!current || current === shopHandle)) {
         await db.run(`UPDATE stores SET store_name = $1 WHERE store_id = $2`, [shopName, shopHandle]);

@@ -87,6 +87,21 @@ const handlers = {
     return { body: { success: true, token: d.token, expires_at: d.expires_at, profile, after_login: d.after_login, new_customer: !!(linked && linked.created) } };
   },
 
+  // Login without a code, only while the Retner team has no login channel connected. The number is not
+  // proven, so the backend saves it as a lead and gives no session: nothing is read from or written to
+  // Shopify here, and the answer carries only what the shopper typed.
+  quick: async ({ shop, data, request }) => {
+    const r = await backendFetch(shop, "/my-store/pass/quick", {
+      method: "POST",
+      body: {
+        phone: clean(data.phone, 30), country: clean(data.country, 2), vid: VID_RE.test(data.vid || "") ? data.vid : undefined,
+        consent: data.consent === true, name: clean(data.name, 80) || undefined, back: data.back === true,
+        page: clean(data.page, 300), client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300),
+      },
+    });
+    return relayed(r, "We could not log you in. Please try again.") || { body: { success: true, quick: true, first_name: clean(r.data.first_name || "", 80) } };
+  },
+
   me: async ({ shop, data }) => {
     const token = clean(data.token, 60);
     const s = await sessionOf(shop, token);

@@ -269,6 +269,8 @@
   // switched it on. The last known setting is remembered so the account icon is ready
   // before /apps/push/config answers.
   (function () {
+    // The store's own name and logo from Shopify (Settings > Brand): the login popup uses them when the merchant set none.
+    window.__retnerShop = { name: {{ shop.name | json }}, logo: {% if shop.brand.logo %}{{ shop.brand.logo | image_url: width: 400 | json }}{% elsif shop.brand.square_logo %}{{ shop.brand.square_logo | image_url: width: 240 | json }}{% else %}""{% endif %} };
     var src = {{ 'retner-pass.js' | asset_url | json }}, loaded = false;
     window.__retnerPassLoad = function () {
       if (loaded) return; loaded = true;
