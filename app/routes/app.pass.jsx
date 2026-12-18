@@ -105,7 +105,7 @@ export default function PassPage() {
             )}
             {data && data.no_code && (
               <Banner tone="info" title="Shoppers log in with just their number for now">
-                <p>The Retner team has not connected WhatsApp or SMS for login codes yet, so no code is sent. Each number is saved in your contacts, but it is not checked, so the account page shows no orders or addresses. Once codes are connected, the popup asks for the code by itself.</p>
+                <p>Login codes (OTP) are switched off by the Retner team, so the popup shows no code page and no code is sent. Each number is saved in your contacts, but it is not checked, so the account page shows no orders or addresses. Once codes are switched on, the popup asks for the code by itself.</p>
               </Banner>
             )}
             {data && !canSend && !data.test_only && !data.no_code && (
