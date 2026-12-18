@@ -67,6 +67,13 @@
         if (s.exp && new Date(s.exp).getTime() < Date.now()) { write(TOKEN_KEY, null); return null; }
         return s;
     }
+    // Our popup and account page live in a shadow root, so their <div> has no children of its own. Themes built on
+    // Dawn hide every empty <div> (div:empty{display:none}), which hid the whole popup: the inline rule wins over that.
+    // The popup also drops everything else a theme may put on a bare <div> (a transform would move it off the screen).
+    function keepShown(host, alone) {
+        try { host.style.cssText = (alone ? 'all:initial!important;' : 'visibility:visible!important;opacity:1!important;') + 'display:block!important'; }
+        catch (e) { host.style.display = 'block'; }
+    }
     function setSession(token, expires, profile) { write(TOKEN_KEY, { t: token, exp: expires, n: (profile && profile.first_name) || '' }); }
     function clearSession() { write(TOKEN_KEY, null); }
 
@@ -220,9 +227,10 @@
     var resizeTimer = null;
     window.addEventListener('resize', function () { if (resizeTimer) clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { resizeTimer = null; swapIcons(); }, 300); });
 
-    function go() {
-        if (session()) { if (accountEl()) window.scrollTo(0, 0); else location.href = ACCOUNT_URL; return; }
-        openLogin();
+    // True when the tap was handled. "back" is where the theme's own link goes, used if the popup cannot be shown.
+    function go(back) {
+        if (session()) { if (accountEl()) window.scrollTo(0, 0); else location.href = ACCOUNT_URL; return true; }
+        return openLogin('tap', back);
     }
     // Capture phase: before the theme's own handlers and before the browser follows the link.
     document.addEventListener('click', function (e) {
@@ -233,8 +241,11 @@
         if (!el) return;
         var own = el.hasAttribute('data-retner-pass-login') || el.getAttribute('href') === '#retner-pass';
         if (!own && !(takesOver() && (el.tagName === 'SHOPIFY-ACCOUNT' || (el.tagName === 'A' && isAccountLink(el))))) return;
+        var ok = false;
+        try { ok = go(!own && el.tagName === 'A' ? el.href : ''); }
+        catch (err) { dropLogin(); try { console.warn('Retner login could not open', err); } catch (e2) {} }
+        if (!ok) return;   // nothing of ours opened: the link works the way the theme made it, never a dead icon
         e.preventDefault(); e.stopPropagation();
-        go();
     }, true);
 
     // ------------------------------------------------------------ login popup
@@ -447,9 +458,46 @@
     }
     /* pass-popup:end */
 
+    // After an error half way through opening: nothing of the popup is left behind.
+    function dropLogin() {
+        var list = document.querySelectorAll('[data-retner-pass-modal]'), i;
+        for (i = 0; i < list.length; i++) if (list[i].parentNode) list[i].parentNode.removeChild(list[i]);
+        if (modal) { if (modal.timer) clearInterval(modal.timer); if (modal.check) clearTimeout(modal.check); try { document.removeEventListener('keydown', modal.onKey, true); } catch (e) {} }
+        modal = null;
+    }
+    // Can the shopper see the popup and tap it? Its card must have a size, be inside the window and not lie under something else.
+    function popupShown(host) {
+        var card = (host.shadowRoot || host).querySelector('.card'), W = window.innerWidth || document.documentElement.clientWidth, H = window.innerHeight || document.documentElement.clientHeight;
+        if (!card || !host.parentNode) return false;
+        var b = card.getBoundingClientRect(), l = Math.max(b.left, 0), r = Math.min(b.right, W), t = Math.max(b.top, 0), d = Math.min(b.bottom, H);
+        if (r - l < 40 || d - t < 40) return false;
+        var pts = [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]], i, el;
+        for (i = 0; i < pts.length; i++) {
+            el = document.elementFromPoint(l + (r - l) * pts[i][0], t + (d - t) * pts[i][1]);
+            if (el && (el === host || host.contains(el))) return true;
+        }
+        return false;
+    }
+    // Looked at shortly after it opens. A theme that hides or covers it: first it is moved out of the page body
+    // (some themes move or scale the body); if that does not help, the shopper gets the theme's own login page.
+    function checkLogin(again) {
+        if (!modal) return;
+        modal.check = null;
+        if (modal.step === 'done' || document.hidden || popupShown(modal.host)) return;
+        if (!again) {
+            try { document.documentElement.appendChild(modal.host); var f = modal.root.querySelector('input:not([type=checkbox]), .btn'); if (f) f.focus(); } catch (e) {}
+            modal.check = setTimeout(function () { checkLogin(true); }, 300);
+            return;
+        }
+        var to = modal.back;
+        try { console.warn('Retner login popup is hidden by this theme' + (to ? '; opening the store login page instead' : '')); } catch (e2) {}
+        closeLogin('hidden');
+        if (to) location.href = to;
+    }
     function closeLogin(reason) {
         if (!modal) return;
         if (modal.timer) clearInterval(modal.timer);
+        if (modal.check) clearTimeout(modal.check);
         document.removeEventListener('keydown', modal.onKey, true);
         if (modal.host.parentNode) modal.host.parentNode.removeChild(modal.host);
         if (reason !== 'done') track('popup_closed', { popup: 'login', step: modal.step });
@@ -457,11 +505,12 @@
         modal = null;
     }
 
-    function openLogin(how) {
+    function openLogin(how, back) {
         if (!cfg || !cfg.enabled) return false;
         if (modal) return true;
         var host = document.createElement('div');
         host.setAttribute('data-retner-pass-modal', '');
+        keepShown(host, true);
         var root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
         root.appendChild(h('style', { text: POP_CSS + '@media (max-width:640px){' + POP_CSS_PHONE + '}' }));
         if (cfg.css) root.appendChild(h('style', { text: popSafeCss(cfg.css) }));   // the merchant's own CSS, after ours so it wins
@@ -470,15 +519,16 @@
         shell.x.addEventListener('click', function () { closeLogin(); });
         shell.shade.addEventListener('mousedown', function (e) { if (e.target === shell.shade) closeLogin(); });
         root.appendChild(shell.shade);
-        modal = { host: host, root: root, body: body, step: 'phone', timer: null, returnTo: document.activeElement,
+        modal = { host: host, root: root, body: body, step: 'phone', timer: null, check: null, back: back || '', returnTo: document.activeElement,
             onKey: function (e) { if (e.key === 'Escape') closeLogin(); } };
         autoDone = true;   // once the shopper has seen the popup on this page, it does not open again by itself
         document.addEventListener('keydown', modal.onKey, true);
         document.body.appendChild(host);
-        var back = cfg.welcome && known();
-        track('popup_shown', { popup: 'login', auto: how === 'auto', welcome: !!back });
-        if (back) welcomeStep(back);
+        var known_ = cfg.welcome && known();
+        track('popup_shown', { popup: 'login', auto: how === 'auto', welcome: !!known_ });
+        if (known_) welcomeStep(known_);
         else { count('view'); phoneStep({}); }
+        modal.check = setTimeout(function () { checkLogin(false); }, 700);
         return true;
     }
 
@@ -921,6 +971,7 @@
         if (!accountView) {
             mount.textContent = '';
             var host = document.createElement('div');
+            keepShown(host);
             var root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
             root.appendChild(h('style', { text: ACCOUNT_CSS }));
             var wrap = h('div', { class: 'wrap' });
@@ -995,7 +1046,7 @@
     }
 
     window.RetnerPass = {
-        open: function () { return cfg && cfg.enabled ? (go(), true) : false; },
+        open: function () { try { return cfg && cfg.enabled ? go('') : false; } catch (e) { dropLogin(); return false; } },
         logout: logout,
         isLoggedIn: function () { return !!session(); },
         configure: configure,
