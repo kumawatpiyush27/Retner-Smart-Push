@@ -297,11 +297,12 @@
         '.d-perks .main{display:flex;flex-direction:column;justify-content:center;padding:40px 30px 20px}.d-perks .x{top:10px;right:10px;width:30px;height:30px;font-size:18px;background:#fff;color:#111827;box-shadow:0 1px 5px rgba(0,0,0,.28)}' +
         '.d-perks select,.d-perks input[type=tel],.d-perks input[type=text],.d-perks .btn{border-radius:8px}.d-perks form{display:flex;flex-direction:column}.d-perks form>.check{order:3}.d-perks form>.foot{order:4}' +
         // "banner": your picture across the top (or the logo on the button colour) and a plain, square form under it.
-        '.d-banner .card{max-width:400px;border-radius:4px;--line:#9ca3af;box-shadow:0 20px 56px rgba(0,0,0,.32)}' +
+        '.d-banner .card{max-width:400px;border-radius:4px;--line:#d5d8dd;box-shadow:0 20px 56px rgba(0,0,0,.32)}' +
         '.d-banner .side{display:flex;align-items:center;justify-content:center;height:206px;padding:20px;text-align:center;color:var(--onbrand);background-color:var(--brand);background-image:linear-gradient(160deg,rgba(255,255,255,.16),rgba(0,0,0,.2));background-size:cover;background-position:center}' +
         '.d-banner .side .logo{margin:0;max-width:230px;max-height:120px}.d-banner .side .wm{font-size:30px}' +
+        '.d-banner .side.whole{display:block;height:auto;min-height:90px;padding:0;background:var(--soft)}.d-banner .side.whole img{display:block;width:100%;height:auto;max-height:56vh;object-fit:cover}' +
         '.d-banner .main{padding:30px 44px 14px}.d-banner form{display:flex;flex-direction:column}.d-banner form>h2{font-size:22px;font-weight:500;margin-bottom:8px}.d-banner form>h2+p{font-size:13.5px}' +
-        '.d-banner .row{gap:0;margin-top:22px}.d-banner select,.d-banner input[type=tel],.d-banner input[type=text]{height:46px;border-width:1px;border-radius:2px}.d-banner .row select{width:80px;border-right:0;border-radius:2px 0 0 2px}.d-banner .row input{border-radius:0 2px 2px 0}' +
+        '.d-banner .row{gap:0;margin-top:22px;border:1px solid var(--line);border-radius:3px;overflow:hidden}.d-banner .row:focus-within{border-color:#aeb4bd}.d-banner select,.d-banner input[type=tel],.d-banner input[type=text]{height:46px;border-width:1px;border-radius:3px}.d-banner select:focus,.d-banner input:focus{border-color:#aeb4bd;box-shadow:none}.d-banner .row select{height:44px;border:0;border-right:1px solid var(--line);border-radius:0}.d-banner .row input{height:44px;border:0;border-radius:0}' +
         '.d-banner .check{justify-content:center;align-items:center;margin-top:16px}.d-banner .check input{margin:0;accent-color:var(--brand)}' +
         '.d-banner .btn{align-self:center;width:auto;min-width:150px;max-width:100%;height:44px;margin-top:22px;padding:0 28px;border-radius:3px;box-shadow:0 3px 8px rgba(0,0,0,.24)}.d-banner .foot{margin-top:24px}' +
         '.d-banner .x{top:10px;right:10px;width:30px;height:30px;font-size:18px;background:rgba(255,255,255,.92);color:#111827;box-shadow:0 1px 5px rgba(0,0,0,.28)}' +
@@ -311,9 +312,9 @@
         '.mark{width:44px;height:44px;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--mut);margin-bottom:14px}' +
         '.logo{display:block;max-width:170px;max-height:46px;width:auto;height:auto;object-fit:contain;margin-bottom:14px}' +
         'h2{margin:0 0 6px;font-size:21px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:var(--ink);overflow-wrap:anywhere}p{margin:0;font-size:14px;line-height:1.5;color:var(--mut);overflow-wrap:anywhere}' +
-        '.row{display:flex;gap:8px;margin-top:18px}select,input[type=tel],input[type=text]{height:50px;border:1.5px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;font-family:inherit;padding:0 12px;outline:none;min-width:0}' +
+        '.row{display:flex;gap:8px;margin-top:18px}select,input[type=tel],input[type=text]{height:50px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;font-family:inherit;padding:0 12px;outline:none;min-width:0}' +
         'option{color:#111827;background:#fff}input::placeholder{color:var(--dim);opacity:1}' +
-        'select{flex:none;width:92px;padding-right:4px}.row select.dial-code{width:80px}.row select.dial-country{width:66px}input[type=tel],input[type=text]{flex:1;width:100%}select:focus,input:focus{border-color:var(--link);box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 22%,transparent)}' +
+        'select{flex:none;width:92px;padding-right:4px}.row select.dial-code{width:80px}.row select.dial-country{width:66px}input[type=tel],input[type=text]{flex:1;width:100%}select:focus,input:focus{border-color:#b6bbc4;border-color:color-mix(in srgb,var(--ink) 20%,var(--line))}select:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 10%,transparent)}' +
         '.name{margin-top:18px}.name~.row{margin-top:10px}' +
         '.code{letter-spacing:.5em;text-align:center;font-size:24px!important;font-weight:600;padding-left:.5em!important;margin-top:18px}' +
         '.check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13px;line-height:1.45;color:var(--mut);cursor:pointer}.check input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--link)}' +
@@ -430,7 +431,12 @@
             card.appendChild(side);
         } else if (design === 'banner') {
             side = mk('div', 'side'); pic = popSafeUrl(c.image, false);
-            if (pic) { side.className = 'side pic'; side.style.backgroundImage = 'url("' + pic + '")'; }
+            if (pic && c.fit === 'whole') {
+                // The whole picture, nothing cropped: the top takes the picture's own shape.
+                side.className = 'side whole'; el = mk('img'); el.alt = ''; el.src = pic; side.appendChild(el);
+                el.onerror = (function (to) { return function () { to.className = 'side'; to.textContent = ''; brand(to); }; })(side);
+            }
+            else if (pic) { side.className = 'side pic'; side.style.backgroundImage = 'url("' + pic + '")'; }
             else brand(side);
             card.appendChild(side);
         }
