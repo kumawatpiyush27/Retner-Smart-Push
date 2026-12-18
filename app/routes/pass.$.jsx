@@ -1,0 +1,187 @@
+// Retner Pass storefront API: POST https://<shop>/apps/push/pass/<action> (app proxy).
+// Shopify signs the request, so the shop is known; the shopper is known by the
+// login token in the body (the app proxy strips cookies). The backend owns codes,
+// sessions and the contact; Shopify customers, addresses and orders are read and
+// written here (app/pass-shopify.server.js).
+import { json } from "@remix-run/node";
+import { verifyStorefront, cors, preflight } from "../headless.server";
+import { backendFetch } from "../backend.server";
+import {
+  accountData, deleteAddress, findOrCreateCustomer, markSmsConsent, saveAddress, setDefaultAddress, updateCustomer,
+} from "../pass-shopify.server";
+
+export const loader = async () => json({ status: "Active", method: "POST required" });
+
+const clean = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n) : "");
+const VID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOKEN_RE = /^[A-Za-z0-9_-]{40,50}$/;
+
+function clientIp(request) {
+  // Never x-real-ip: behind the app proxy that is Shopify's server, shared by every shopper.
+  const h = request.headers;
+  return clean(h.get("x-shopify-client-ip") || (h.get("x-forwarded-for") || "").split(",")[0], 64);
+}
+const within = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+
+// Passes the backend's answer on (its messages are written for the shopper).
+function relayed(r, fallback) {
+  const d = r.data || {};
+  if (r.ok && d.success) return null;
+  const out = { success: false, error: d.error && r.status !== 403 ? d.error : fallback || "Something went wrong. Please try again." };
+  if (r.status === 403 && d.code === "plan") out.error = "Login is not available on this store right now.";
+  for (const k of ["code", "retry_in", "tries_left"]) if (d[k] !== undefined) out[k] = d[k];
+  return { body: out, status: r.status >= 400 && r.status < 600 ? r.status : 500 };
+}
+
+// Finds (or creates) the Shopify customer of a logged-in phone and tells the backend.
+async function linkShopifyCustomer(shop, token, profile, consent) {
+  const c = await findOrCreateCustomer(shop, { phone: profile.phone, firstName: profile.first_name, lastName: profile.last_name, consent });
+  if (!c || !c.ok || !c.customer || !c.customer.id) return null;
+  await backendFetch(shop, "/my-store/pass/link-customer", {
+    method: "POST",
+    body: { token, customer_id: c.customer.id, first_name: c.customer.first_name, last_name: c.customer.last_name, email: c.customer.email },
+  }).catch(() => null);
+  if (consent && !c.created) markSmsConsent(shop, c.customer.id).catch(() => null);
+  return c;
+}
+
+async function sessionOf(shop, token) {
+  if (!TOKEN_RE.test(token)) return { fail: { body: { success: false, error: "Please log in again.", code: "session" }, status: 401 } };
+  const s = await backendFetch(shop, "/my-store/pass/session", { method: "POST", body: { token } });
+  const fail = relayed(s, "Please log in again.");
+  return fail ? { fail } : { profile: s.data.profile, customerId: s.data.session.customer_id || null };
+}
+
+const handlers = {
+  "otp/send": async ({ shop, data, request }) => {
+    const r = await backendFetch(shop, "/my-store/pass/otp/send", {
+      method: "POST",
+      body: { phone: clean(data.phone, 30), country: clean(data.country, 2), channel: clean(data.channel, 12), client_ip: clientIp(request) },
+    });
+    return relayed(r, "We could not send the code. Please try again.")
+      || { body: { success: true, via: r.data.via, to: r.data.to, expires_in: r.data.expires_in, resend_in: r.data.resend_in, other_channels: r.data.other_channels || [] } };
+  },
+
+  "otp/verify": async ({ shop, data, request }) => {
+    const r = await backendFetch(shop, "/my-store/pass/otp/verify", {
+      method: "POST",
+      body: {
+        phone: clean(data.phone, 30), country: clean(data.country, 2), code: clean(data.code, 6), vid: VID_RE.test(data.vid || "") ? data.vid : undefined,
+        consent: data.consent === true, page: clean(data.page, 300), client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300),
+      },
+    });
+    const fail = relayed(r, "We could not check the code. Please try again.");
+    if (fail) return fail;
+    const d = r.data;
+    // The Shopify customer is looked up now so the account page opens ready; a
+    // slow Shopify answer never holds up the login (the account page retries).
+    const linked = await within(linkShopifyCustomer(shop, d.token, d.profile, !!d.consented).catch((e) => { console.error("Pass link error:", e.message); return null; }), 6000);
+    const profile = { ...d.profile };
+    if (linked && linked.customer) {
+      if (!profile.first_name) { profile.first_name = linked.customer.first_name; profile.last_name = linked.customer.last_name; profile.name = [profile.first_name, profile.last_name].filter(Boolean).join(" "); }
+      if (!profile.email) profile.email = linked.customer.email;
+    }
+    delete profile.customer_id;
+    return { body: { success: true, token: d.token, expires_at: d.expires_at, profile, after_login: d.after_login, new_customer: !!(linked && linked.created) } };
+  },
+
+  me: async ({ shop, data }) => {
+    const token = clean(data.token, 60);
+    const s = await sessionOf(shop, token);
+    if (s.fail) return s.fail;
+    let customerId = s.customerId;
+    if (!customerId) {
+      const linked = await linkShopifyCustomer(shop, token, s.profile, false).catch(() => null);
+      customerId = linked && linked.customer ? linked.customer.id : null;
+    }
+    const verifiedEmail = s.profile.email_verified ? s.profile.email : null;
+    let acc = await accountData(shop, customerId, { verifiedEmail });
+    if (acc.gone) {
+      // The customer was deleted or merged in Shopify: find them again by phone.
+      const linked = await linkShopifyCustomer(shop, token, s.profile, false).catch(() => null);
+      acc = await accountData(shop, linked && linked.customer ? linked.customer.id : null, { verifiedEmail });
+    }
+    const c = acc.customer || {};
+    const profile = {
+      first_name: s.profile.first_name || c.first_name || "", last_name: s.profile.first_name ? s.profile.last_name : c.last_name || "",
+      phone: s.profile.phone, email: s.profile.email || c.email || "", email_verified: !!s.profile.email_verified,
+    };
+    profile.name = [profile.first_name, profile.last_name].filter(Boolean).join(" ");
+    return { body: { success: true, profile, access: acc.access, addresses: acc.addresses, orders: acc.orders, shopify_error: !!acc.error } };
+  },
+
+  name: async ({ shop, data }) => {
+    const token = clean(data.token, 60);
+    const body = { token, first_name: clean(data.first_name, 80), last_name: clean(data.last_name, 80) };
+    const r = await backendFetch(shop, "/my-store/pass/name", { method: "POST", body });
+    const fail = relayed(r, "We could not save your name.");
+    if (fail) return fail;
+    const customerId = r.data.profile.customer_id;
+    if (customerId) await within(updateCustomer(shop, customerId, { firstName: body.first_name, lastName: body.last_name }).catch(() => null), 6000);
+    const profile = { ...r.data.profile }; delete profile.customer_id;
+    return { body: { success: true, profile } };
+  },
+
+  "email/send": async ({ shop, data, request }) => {
+    const r = await backendFetch(shop, "/my-store/pass/email/send", { method: "POST", body: { token: clean(data.token, 60), email: clean(data.email, 200), client_ip: clientIp(request) } });
+    return relayed(r, "We could not send the code. Please try again.") || { body: { success: true, to: r.data.to, expires_in: r.data.expires_in, resend_in: r.data.resend_in } };
+  },
+
+  "email/verify": async ({ shop, data }) => {
+    const r = await backendFetch(shop, "/my-store/pass/email/verify", { method: "POST", body: { token: clean(data.token, 60), email: clean(data.email, 200), code: clean(data.code, 6) } });
+    const fail = relayed(r, "We could not check the code. Please try again.");
+    if (fail) return fail;
+    const p = r.data.profile;
+    // A proven email goes onto the Shopify customer. When another Shopify
+    // customer already has it (guest orders), its orders are shown as well.
+    if (p.customer_id) await within(updateCustomer(shop, p.customer_id, { email: p.email }).catch(() => null), 6000);
+    const profile = { ...p }; delete profile.customer_id;
+    return { body: { success: true, profile } };
+  },
+
+  "address/save": async ({ shop, data }) => {
+    const s = await sessionOf(shop, clean(data.token, 60));
+    if (s.fail) return s.fail;
+    if (!s.customerId) return { body: { success: false, error: "Addresses are not available right now." }, status: 409 };
+    const r = await saveAddress(shop, s.customerId, { id: clean(data.id, 120) || null, address: data.address && typeof data.address === "object" ? data.address : {}, makeDefault: data.make_default === true });
+    return r.ok ? { body: { success: true } } : { body: { success: false, error: r.error }, status: r.denied ? 409 : 400 };
+  },
+  "address/delete": async ({ shop, data }) => {
+    const s = await sessionOf(shop, clean(data.token, 60));
+    if (s.fail) return s.fail;
+    if (!s.customerId) return { body: { success: false, error: "Addresses are not available right now." }, status: 409 };
+    const r = await deleteAddress(shop, s.customerId, clean(data.id, 120));
+    return r.ok ? { body: { success: true } } : { body: { success: false, error: r.error }, status: r.denied ? 409 : 400 };
+  },
+  "address/default": async ({ shop, data }) => {
+    const s = await sessionOf(shop, clean(data.token, 60));
+    if (s.fail) return s.fail;
+    if (!s.customerId) return { body: { success: false, error: "Addresses are not available right now." }, status: 409 };
+    const r = await setDefaultAddress(shop, s.customerId, clean(data.id, 120));
+    return r.ok ? { body: { success: true } } : { body: { success: false, error: r.error }, status: r.denied ? 409 : 400 };
+  },
+
+  logout: async ({ shop, data }) => {
+    await backendFetch(shop, "/my-store/pass/logout", { method: "POST", body: { token: clean(data.token, 60) } }).catch(() => null);
+    return { body: { success: true } };
+  },
+};
+
+export const action = async ({ request, params }) => {
+  if (request.method === "OPTIONS") return preflight(request);
+  if (request.method !== "POST") return json({ success: false, error: "Method not allowed" }, { status: 405 });
+  const proxy = await verifyStorefront(request);
+  if (!proxy) return json({ success: false, error: "Unauthorized" }, { status: 401 });
+  const handler = handlers[String(params["*"] || "").replace(/\/+$/, "")];
+  if (!handler) return cors(proxy, json({ success: false, error: "Not found" }, { status: 404 }));
+  let data = {};
+  try { data = await request.json(); } catch { data = {}; }
+  if (!data || typeof data !== "object") data = {};
+  try {
+    const out = await handler({ shop: proxy.shop, data, request });
+    return cors(proxy, json(out.body, { status: out.status || 200, headers: { "Cache-Control": "no-store" } }));
+  } catch (e) {
+    console.error("Pass route error:", e.message);
+    return cors(proxy, json({ success: false, error: "Something went wrong. Please try again." }, { status: 500, headers: { "Cache-Control": "no-store" } }));
+  }
+};

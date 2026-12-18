@@ -1,0 +1,795 @@
+// Retner Pass: login with a one-time code on the storefront.
+//  1. Takes over the theme's account icon and links (when the merchant keeps
+//     "replace the account icon" on): shows the Retner icon and opens the login
+//     popup instead of Shopify's login page.
+//  2. Login popup: mobile number -> 6-digit code (WhatsApp or SMS) -> logged in.
+//     Five designs, a frosted backdrop, and the merchant's own HTML and CSS (see the pass-popup block).
+//  3. Account page (/apps/push/account): profile, addresses and recent orders.
+// Loaded by the app embed (blocks/popup.liquid) only when login is switched on.
+// The login token lives in localStorage and travels in request bodies, because
+// Shopify's app proxy removes cookies.
+(function () {
+    'use strict';
+    if (window.RetnerPass) return;
+    if (window.Shopify && window.Shopify.designMode) return;   // theme editor: leave the theme as it is
+
+    var API = '/apps/push/pass/', ACCOUNT_URL = '/apps/push/account';
+    var TOKEN_KEY = 'retner_pass', CFG_KEY = 'retner_pass_cfg';
+    var cfg = null, modal = null, observer = null, swapTimer = null, accountView = null;
+
+    var COUNTRIES = [['IN', '+91', 'India'], ['US', '+1', 'United States'], ['GB', '+44', 'United Kingdom'], ['AE', '+971', 'United Arab Emirates'], ['SA', '+966', 'Saudi Arabia'],
+        ['SG', '+65', 'Singapore'], ['AU', '+61', 'Australia'], ['CA', '+1', 'Canada'], ['DE', '+49', 'Germany'], ['FR', '+33', 'France'], ['NP', '+977', 'Nepal'], ['BD', '+880', 'Bangladesh'],
+        ['LK', '+94', 'Sri Lanka'], ['MY', '+60', 'Malaysia'], ['QA', '+974', 'Qatar'], ['KW', '+965', 'Kuwait'], ['OM', '+968', 'Oman'], ['BH', '+973', 'Bahrain'], ['NZ', '+64', 'New Zealand'], ['ZA', '+27', 'South Africa']];
+    var IN_STATES = [['AN', 'Andaman and Nicobar Islands'], ['AP', 'Andhra Pradesh'], ['AR', 'Arunachal Pradesh'], ['AS', 'Assam'], ['BR', 'Bihar'], ['CH', 'Chandigarh'], ['CG', 'Chhattisgarh'],
+        ['DN', 'Dadra and Nagar Haveli'], ['DD', 'Daman and Diu'], ['DL', 'Delhi'], ['GA', 'Goa'], ['GJ', 'Gujarat'], ['HR', 'Haryana'], ['HP', 'Himachal Pradesh'], ['JK', 'Jammu and Kashmir'],
+        ['JH', 'Jharkhand'], ['KA', 'Karnataka'], ['KL', 'Kerala'], ['LA', 'Ladakh'], ['LD', 'Lakshadweep'], ['MP', 'Madhya Pradesh'], ['MH', 'Maharashtra'], ['MN', 'Manipur'], ['ML', 'Meghalaya'],
+        ['MZ', 'Mizoram'], ['NL', 'Nagaland'], ['OR', 'Odisha'], ['PY', 'Puducherry'], ['PB', 'Punjab'], ['RJ', 'Rajasthan'], ['SK', 'Sikkim'], ['TN', 'Tamil Nadu'], ['TS', 'Telangana'],
+        ['TR', 'Tripura'], ['UP', 'Uttar Pradesh'], ['UK', 'Uttarakhand'], ['WB', 'West Bengal']];
+
+    // ------------------------------------------------------------ small helpers
+    function read(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+    function write(key, value) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+    function track(type, props) { try { if (window.RetnerEvents) window.RetnerEvents.track(type, props || {}); } catch (e) {} }
+    function visitorId() { try { return window.RetnerEvents ? window.RetnerEvents.vid() : null; } catch (e) { return null; } }
+    // h('div', { class: 'x', onclick: fn }, [child, 'text'])
+    function h(tag, attrs, kids) {
+        var el = document.createElement(tag), k;
+        for (k in attrs || {}) {
+            if (attrs[k] === null || attrs[k] === undefined || attrs[k] === false) continue;
+            if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), attrs[k]);
+            else if (k === 'text') el.textContent = attrs[k];
+            else el.setAttribute(k, attrs[k] === true ? '' : attrs[k]);
+        }
+        (Array.isArray(kids) ? kids : kids === undefined || kids === null ? [] : [kids]).forEach(function (c) {
+            if (c === null || c === undefined || c === false) return;
+            el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+        });
+        return el;
+    }
+    function api(path, body) {
+        return fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+            .then(function (res) { return res.json().then(function (data) { return { status: res.status, data: data || {} }; }, function () { return { status: res.status, data: { success: false, error: 'Something went wrong. Please try again.' } }; }); })
+            .catch(function () { return { status: 0, data: { success: false, error: 'Check your internet connection and try again.' } }; });
+    }
+    function onAccent(hex) {
+        var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+        if (!m) return '#ffffff';
+        var n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+        return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? '#111827' : '#ffffff';
+    }
+    function accent() { return cfg && /^#[0-9a-f]{6}$/i.test(cfg.accent || '') ? cfg.accent : '#111827'; }
+
+    // ------------------------------------------------------------ session
+    function session() {
+        var s = read(TOKEN_KEY);
+        if (!s || !s.t) return null;
+        if (s.exp && new Date(s.exp).getTime() < Date.now()) { write(TOKEN_KEY, null); return null; }
+        return s;
+    }
+    function setSession(token, expires, profile) { write(TOKEN_KEY, { t: token, exp: expires, n: (profile && profile.first_name) || '' }); }
+    function clearSession() { write(TOKEN_KEY, null); }
+
+    // ------------------------------------------------------------ the icon
+    // The person outline follows the theme's icon colour; the bolt keeps the brand colours.
+    // Inline styles on every shape: theme CSS like `.icon { fill: currentColor }` must not repaint it.
+    function iconSvg(size) {
+        var ns = 'http://www.w3.org/2000/svg';
+        var svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '80 70 870 870'); svg.setAttribute('width', size); svg.setAttribute('height', size);
+        svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); svg.setAttribute('data-retner-pass-icon', '');
+        svg.style.cssText = 'display:block;width:' + size + 'px;height:' + size + 'px;fill:none;overflow:visible;flex:none';
+        var line = 'fill:none;stroke:currentColor;stroke-width:66;stroke-linecap:butt';
+        [['path', { d: 'M622 170A196 196 0 1 0 355 458' }, line], ['path', { d: 'M147 937A345 345 0 0 1 328 646' }, line], ['path', { d: 'M790 764A345 345 0 0 1 826 937' }, line],
+            ['polygon', { points: '742,498 900,498 546,908 512,908 534,612 728,612' }, 'fill:#FDBBB0;stroke:#FDBBB0;stroke-width:16;stroke-linejoin:round'],
+            ['polygon', { points: '738,200 768,200 724,608 384,608' }, 'fill:#FD8B7B;stroke:#FD8B7B;stroke-width:16;stroke-linejoin:round']].forEach(function (s) {
+            var el = document.createElementNS(ns, s[0]);
+            for (var k in s[1]) el.setAttribute(k, s[1][k]);
+            el.style.cssText = s[2];
+            svg.appendChild(el);
+        });
+        return svg;
+    }
+
+    var LINKS = 'a[href*="/account"], a[href*="customer_authentication"], a[href*="shopify.com/authentication"], a[href*="customer_identity"]';
+    // Links that mean "my account / log in". Password reset, activation and order pages keep working as before.
+    function isAccountLink(a) {
+        var href = a.getAttribute('href') || '';
+        if (/logout/i.test(href)) return false;
+        if (/customer_authentication|shopify\.com\/authentication|customer_identity/i.test(href)) return true;
+        var u;
+        try { u = new URL(href, location.href); } catch (e) { return false; }
+        if (u.host !== location.host) return /(^|\.)shopify\.com$/i.test(u.host) && /^\/\d+\/account\/?$/.test(u.pathname);
+        return /^\/(?:[a-z]{2}(?:-[a-z0-9]{2,4})?\/)?account(?:\/(?:login|register|addresses))?\/?$/i.test(u.pathname);
+    }
+    function takesOver() { return !!(cfg && cfg.enabled && cfg.replace_icon); }
+    function inHeader(el) { return !!el.closest('header, nav, [class*="header"], [class*="Header"], [id*="header"], [id*="Header"], [class*="drawer"], [class*="Drawer"]') && !el.closest('footer, [class*="footer"], [class*="Footer"]'); }
+    function iconSize(old) {
+        var r = old.getBoundingClientRect(), size = Math.round(Math.max(r.width, r.height));
+        if (!size) size = parseInt(old.getAttribute('width') || old.getAttribute('height') || '0', 10);
+        return Math.min(40, Math.max(18, size || 22));
+    }
+    function swapIcons() {
+        if (!takesOver()) return;
+        var list = document.querySelectorAll(LINKS), i, a, old;
+        for (i = 0; i < list.length; i++) {
+            a = list[i];
+            if (a.__retnerPass || !isAccountLink(a) || !inHeader(a)) continue;
+            old = a.querySelector('svg, img');
+            if (!old) continue;   // a text link keeps its text; the click is still taken over
+            a.__retnerPass = { old: old };
+            a.setAttribute('data-retner-pass', '');
+            old.parentNode.replaceChild(iconSvg(iconSize(old)), old);
+        }
+        // Newer themes draw the account button as a web component: show our own next to it.
+        list = document.querySelectorAll('shopify-account');
+        for (i = 0; i < list.length; i++) {
+            a = list[i];
+            if (a.__retnerPass) continue;
+            var link = h('a', { href: ACCOUNT_URL, 'aria-label': 'Account', 'data-retner-pass-login': true, style: 'display:inline-flex;align-items:center;justify-content:center;color:inherit;min-width:44px;min-height:44px' }, iconSvg(22));
+            a.__retnerPass = { link: link, display: a.style.display };
+            a.style.display = 'none';
+            a.parentNode.insertBefore(link, a.nextSibling);
+        }
+    }
+    function restoreIcons() {
+        var list = document.querySelectorAll('[data-retner-pass], shopify-account'), i, a, mine;
+        for (i = 0; i < list.length; i++) {
+            a = list[i];
+            if (!a.__retnerPass) continue;
+            if (a.__retnerPass.old) { mine = a.querySelector('[data-retner-pass-icon]'); if (mine) mine.parentNode.replaceChild(a.__retnerPass.old, mine); a.removeAttribute('data-retner-pass'); }
+            if (a.__retnerPass.link) { if (a.__retnerPass.link.parentNode) a.__retnerPass.link.parentNode.removeChild(a.__retnerPass.link); a.style.display = a.__retnerPass.display || ''; }
+            a.__retnerPass = null;
+        }
+    }
+    function watch() {
+        if (observer || !window.MutationObserver || !document.body) return;
+        observer = new MutationObserver(function () { if (!swapTimer) swapTimer = setTimeout(function () { swapTimer = null; swapIcons(); }, 250); });
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+    function unwatch() { if (observer) { observer.disconnect(); observer = null; } }
+
+    function go() {
+        if (session()) { if (accountEl()) window.scrollTo(0, 0); else location.href = ACCOUNT_URL; return; }
+        openLogin();
+    }
+    // Capture phase: before the theme's own handlers and before the browser follows the link.
+    document.addEventListener('click', function (e) {
+        if (!cfg || !cfg.enabled || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        var t = e.target;
+        if (!t || !t.closest) return;
+        var el = t.closest('[data-retner-pass-login], a[href="#retner-pass"], a[href], shopify-account');
+        if (!el) return;
+        var own = el.hasAttribute('data-retner-pass-login') || el.getAttribute('href') === '#retner-pass';
+        if (!own && !(takesOver() && (el.tagName === 'SHOPIFY-ACCOUNT' || (el.tagName === 'A' && isAccountLink(el))))) return;
+        e.preventDefault(); e.stopPropagation();
+        go();
+    }, true);
+
+    // ------------------------------------------------------------ login popup
+    /* pass-popup:start
+     * The look of the login popup. This block is kept word for word in two places:
+     *   - the storefront script (extensions/push-notification-popup/assets/retner-pass.js, in the Shopify app)
+     *   - the dashboard preview (backend/public/js/pass.js)
+     * so the preview shows what shoppers get. backend/test/pass-popup-sync.test.js compares the two. */
+    var POP_CSS = ':host{all:initial}*{box-sizing:border-box}' +
+        '.shade{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;z-index:2147483000;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;text-align:left;' +
+        '--ink:#111827;--mut:#4b5563;--dim:#9ca3af;--line:#d1d5db;--field:#fff;--soft:#f3f4f6;--bad:#b91c1c;--surface:#fff}' +
+        '.shade::before{content:"";position:absolute;inset:0;background:rgba(17,24,39,.55);animation:fade .2s ease-out}' +
+        '.b-blur::before{background:rgba(17,24,39,.3);-webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4)}' +
+        '.b-clear::before{background:rgba(17,24,39,.1)}' +
+        '.card{position:relative;width:100%;max-width:400px;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);color:var(--ink);border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,.28);animation:rise .26s cubic-bezier(.2,.9,.3,1.1)}' +
+        '.main{position:relative;padding:26px 24px 18px;min-width:0}.side{display:none}' +
+        '@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes rise{from{transform:translateY(18px);opacity:0}to{transform:none;opacity:1}}' +
+        '@media (prefers-reduced-motion:reduce){.shade::before,.card{animation:none}}' +
+        '.d-glass .card{--surface:rgba(255,255,255,.76);--field:rgba(255,255,255,.78);--soft:rgba(255,255,255,.74);--line:rgba(17,24,39,.2);--mut:#1f2937;--dim:#4b5563;-webkit-backdrop-filter:blur(28px) saturate(1.8);backdrop-filter:blur(28px) saturate(1.8);border:1px solid rgba(255,255,255,.72);box-shadow:0 30px 80px rgba(15,23,42,.3),inset 0 1px 0 rgba(255,255,255,.85)}' +
+        '.d-midnight .card{--surface:rgba(17,24,39,.82);--ink:#f9fafb;--mut:#cbd5e1;--dim:#94a3b8;--line:rgba(255,255,255,.26);--field:rgba(255,255,255,.08);--soft:rgba(255,255,255,.1);--bad:#fca5a5;-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6);border:1px solid rgba(255,255,255,.14);box-shadow:0 30px 80px rgba(0,0,0,.5)}' +
+        '@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.d-glass .card{--surface:rgba(255,255,255,.97)}.d-midnight .card{--surface:#111827}}' +
+        '.d-split .card{max-width:780px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}' +
+        '.d-split .side{display:flex;flex-direction:column;justify-content:flex-end;gap:12px;min-height:460px;padding:28px 26px;position:relative;color:var(--onbrand);background-color:var(--brand);background-image:linear-gradient(160deg,rgba(255,255,255,.16),rgba(0,0,0,.22));background-size:cover;background-position:center}' +
+        '.d-split .side.pic{color:#fff}.d-split .side.pic::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 35%,rgba(0,0,0,.74))}' +
+        '.side>*{position:relative}.side h3{margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.01em;color:inherit;overflow-wrap:anywhere}' +
+        '.side ul{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14.5px;line-height:1.4}.side li{display:flex;gap:9px;align-items:flex-start;overflow-wrap:anywhere}' +
+        '.side li::before{content:"\u2713";flex:none;width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,.24);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}' +
+        '.d-corner{align-items:flex-end;justify-content:flex-end;padding:24px}.d-corner .card{max-width:380px}' +
+        '.x{position:absolute;top:10px;right:10px;z-index:2;width:36px;height:36px;padding:0;border:0;background:transparent;border-radius:50%;cursor:pointer;color:var(--mut);font-size:22px;line-height:1;font-family:inherit}.x:hover{background:var(--soft)}' +
+        '.mark{width:44px;height:44px;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--mut);margin-bottom:14px}' +
+        '.logo{display:block;max-width:170px;max-height:46px;width:auto;height:auto;object-fit:contain;margin-bottom:14px}' +
+        'h2{margin:0 0 6px;font-size:21px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:var(--ink);overflow-wrap:anywhere}p{margin:0;font-size:14px;line-height:1.5;color:var(--mut);overflow-wrap:anywhere}' +
+        '.row{display:flex;gap:8px;margin-top:18px}select,input[type=tel],input[type=text]{height:50px;border:1.5px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;font-family:inherit;padding:0 12px;outline:none;min-width:0}' +
+        'option{color:#111827;background:#fff}input::placeholder{color:var(--dim);opacity:1}' +
+        'select{flex:none;width:92px;padding-right:4px}input[type=tel],input[type=text]{flex:1;width:100%}select:focus,input:focus{border-color:var(--link);box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 22%,transparent)}' +
+        '.code{letter-spacing:.5em;text-align:center;font-size:24px!important;font-weight:600;padding-left:.5em!important;margin-top:18px}' +
+        '.check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13px;line-height:1.45;color:var(--mut);cursor:pointer}.check input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--link)}' +
+        '.btn{display:block;width:100%;height:50px;margin-top:16px;border:0;border-radius:12px;background:var(--a);color:var(--on);font-size:16px;font-weight:600;font-family:inherit;cursor:pointer}.btn[disabled]{opacity:.55;cursor:default}' +
+        '.err{min-height:20px;margin-top:10px;font-size:13px;line-height:1.4;color:var(--bad)}' +
+        '.links{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;margin-top:12px;font-size:14px;color:var(--dim)}.link{border:0;background:none;padding:6px 2px;font:inherit;color:var(--link);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}.link[disabled]{color:var(--dim);text-decoration:none;cursor:default;font-weight:400}' +
+        '.foot{margin-top:14px;text-align:center;font-size:11.5px;color:var(--dim)}.ok{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:28px;margin:6px auto 14px}.center{text-align:center}' +
+        '.html{color:var(--ink);overflow-wrap:anywhere}.html img{max-width:100%;height:auto}.html a{color:var(--link)}.html h1,.html h3,.html h4{margin:0 0 6px;line-height:1.25;color:var(--ink)}.slot{display:block}.slot>form>h2:first-child{margin-top:16px}';
+    // Added on top of POP_CSS on small screens: the popup becomes a sheet at the bottom.
+    var POP_CSS_PHONE = '.shade{align-items:flex-end;justify-content:center;padding:0}.card,.d-split .card,.d-corner .card{max-width:none;max-height:92vh;border-radius:22px 22px 0 0}.main{padding-bottom:max(18px,env(safe-area-inset-bottom))}' +
+        '.d-glass .card,.d-midnight .card{border-width:1px 0 0}' +
+        '.d-split .card{display:block}.d-split .side{min-height:0;height:128px;padding:16px 20px}.d-split .side ul{display:none}.d-split .side h3{font-size:19px}.d-split .x{background:rgba(255,255,255,.9);color:#111827}';
+    var POP_DESIGNS = ' classic glass midnight split corner ', POP_BACKDROPS = ' blur dim clear ';
+    // The merchant's own HTML is rebuilt from this allow-list; everything in POP_DROP is removed with its content.
+    var POP_TAGS = ' div span p h1 h2 h3 h4 h5 h6 a img br hr ul ol li b strong i em u s small sup sub mark section header footer figure figcaption blockquote table thead tbody tr td th center ';
+    var POP_DROP = ' script iframe frame object embed template noscript textarea select option button input form svg math link meta base title head audio video source canvas dialog ';
+    function popLum(hex) { var n = parseInt(String(hex).slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000; }
+    // Colours for one design: the button, the text on it, links, and the picture side of "split".
+    function popVars(accent, design) {
+        var a = /^#[0-9a-f]{6}$/i.test(accent || '') ? accent : '#111827', dark = design === 'midnight', l = popLum(a);
+        var btn = dark && l < 70 ? '#ffffff' : a, link = dark ? (l < 120 ? '#ffffff' : a) : (l > 150 ? '#111827' : a);
+        return '--a:' + btn + ';--on:' + (popLum(btn) > 160 ? '#111827' : '#ffffff') + ';--link:' + link + ';--brand:' + a + ';--onbrand:' + (l > 160 ? '#111827' : '#ffffff');
+    }
+    function popSafeCss(css) {
+        return String(css || '').replace(/<\/?style[^>]*>/gi, '').replace(/@import[^;]*;?/gi, '').replace(/expression\s*\(/gi, '(').replace(/(javascript|vbscript)\s*:/gi, '').replace(/(behavior|-moz-binding)\s*:/gi, 'x:');
+    }
+    // https pictures and links only; links may also be mailto:, tel: or a path on the store.
+    function popSafeUrl(value, isLink) {
+        var u = String(value || '').trim();
+        if (/^\/\/[^\/]/.test(u)) u = 'https:' + u;
+        if (/^https:\/\/[^\s"'<>\\`]+$/i.test(u)) return u;
+        if (isLink && (/^(mailto|tel):[^\s"'<>\\`]+$/i.test(u) || /^[\/#?][^\s"'<>\\`]*$/.test(u))) return u;
+        return '';
+    }
+    // Builds the merchant's own HTML. Every element is created fresh from the allow-list, so scripts, event
+    // handlers, forms and unknown tags never reach the page. {{form}} marks where the login fields go.
+    function popSafeHtml(html, values) {
+        var out = document.createElement('div'), slot = document.createElement('div'), placed = false, count = 0, src = null;
+        out.className = 'html'; slot.className = 'slot';
+        try { src = new DOMParser().parseFromString('<!doctype html><body>' + String(html || ''), 'text/html').body; } catch (e) {}
+        function text(str, to) {
+            var parts = String(str).split('{{form}}'), i, t;
+            for (i = 0; i < parts.length; i++) {
+                if (i > 0 && !placed) { placed = true; to.appendChild(slot); }
+                t = parts[i].replace(/\{\{(brand|title|subtitle)\}\}/g, function (m, k) { return (values && values[k]) || ''; });
+                if (t) to.appendChild(document.createTextNode(t));
+            }
+        }
+        function copy(from, to, depth) {
+            var kids = from.childNodes, i, n, tag, el, a, name, val;
+            for (i = 0; i < kids.length; i++) {
+                n = kids[i];
+                if (n.nodeType === 3) { text(n.nodeValue, to); continue; }
+                if (n.nodeType !== 1 || depth > 20 || ++count > 400) continue;
+                tag = String(n.localName || '').toLowerCase();
+                if (n.namespaceURI !== 'http://www.w3.org/1999/xhtml' || POP_DROP.indexOf(' ' + tag + ' ') !== -1) continue;
+                if (tag === 'style') { el = document.createElement('style'); el.textContent = popSafeCss(n.textContent); to.appendChild(el); continue; }
+                if (POP_TAGS.indexOf(' ' + tag + ' ') === -1) { copy(n, to, depth + 1); continue; }
+                el = document.createElement(tag);
+                for (a = 0; a < n.attributes.length; a++) {
+                    name = n.attributes[a].name.toLowerCase(); val = n.attributes[a].value;
+                    if (name === 'href') { val = tag === 'a' ? popSafeUrl(val, true) : ''; if (val) el.setAttribute('href', val); }
+                    else if (name === 'src') { val = tag === 'img' ? popSafeUrl(val, false) : ''; if (val) el.setAttribute('src', val); }
+                    else if (name === 'style') el.style.cssText = popSafeCss(val);
+                    else if (/^(class|id|title|alt|width|height|role|dir|lang|colspan|rowspan|align|target|loading)$/.test(name) || /^aria-[a-z]+$/.test(name)) el.setAttribute(name, val);
+                }
+                if (tag === 'img' && !el.getAttribute('src')) continue;
+                if (tag === 'a' && el.getAttribute('target')) el.setAttribute('rel', 'noopener noreferrer');
+                copy(n, el, depth + 1);
+                to.appendChild(el);
+            }
+        }
+        if (src) copy(src, out, 0);
+        if (!placed) out.appendChild(slot);
+        return { el: out, slot: slot };
+    }
+    // The frame of the popup: backdrop, card, picture side (split) and the close button.
+    // c: { design, backdrop, accent, title, image, side_title, perks }
+    function popShell(c) {
+        var design = POP_DESIGNS.indexOf(' ' + c.design + ' ') !== -1 ? c.design : 'classic', backdrop = POP_BACKDROPS.indexOf(' ' + c.backdrop + ' ') !== -1 ? c.backdrop : 'blur';
+        var mk = function (tag, cls) { var el = document.createElement(tag); if (cls) el.className = cls; return el; };
+        var shade = mk('div', 'shade d-' + design + ' b-' + backdrop), card = mk('div', 'card'), main = mk('div', 'main'), x = mk('button', 'x'), side, pic, el, list, i;
+        shade.style.cssText = popVars(c.accent, design);
+        card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', c.title || 'Log in');
+        x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.textContent = '\u00d7';
+        if (design === 'split') {
+            side = mk('div', 'side'); pic = popSafeUrl(c.image, false);
+            if (pic) { side.className = 'side pic'; side.style.backgroundImage = 'url("' + pic + '")'; }
+            if (c.side_title) { el = mk('h3'); el.textContent = c.side_title; side.appendChild(el); }
+            list = (c.perks || []).filter(function (p) { return !!p; }).slice(0, 3);
+            if (list.length) { el = mk('ul'); for (i = 0; i < list.length; i++) el.appendChild(mk('li')).textContent = list[i]; side.appendChild(el); }
+            card.appendChild(side);
+        }
+        card.appendChild(main); card.appendChild(x); shade.appendChild(card);
+        return { shade: shade, card: card, main: main, x: x, design: design };
+    }
+    // Logo (or the icon), heading and one line of text.
+    function popHead(c, icon, title, text) {
+        var f = document.createDocumentFragment(), logo = popSafeUrl(c && c.logo, false), el;
+        if (logo) { el = document.createElement('img'); el.className = 'logo'; el.alt = (c && c.brand_name) || ''; el.src = logo; f.appendChild(el); }
+        else if (icon) { el = document.createElement('div'); el.className = 'mark'; el.appendChild(icon); f.appendChild(el); }
+        el = document.createElement('h2'); el.textContent = title || ''; f.appendChild(el);
+        if (text) { el = document.createElement('p'); el.textContent = text; f.appendChild(el); }
+        return f;
+    }
+    /* pass-popup:end */
+
+    function closeLogin(reason) {
+        if (!modal) return;
+        if (modal.timer) clearInterval(modal.timer);
+        document.removeEventListener('keydown', modal.onKey, true);
+        if (modal.host.parentNode) modal.host.parentNode.removeChild(modal.host);
+        if (reason !== 'done') track('popup_closed', { popup: 'login', step: modal.step });
+        try { if (modal.returnTo && modal.returnTo.focus) modal.returnTo.focus(); } catch (e) {}
+        modal = null;
+    }
+
+    function openLogin() {
+        if (!cfg || !cfg.enabled) return false;
+        if (modal) return true;
+        var host = document.createElement('div');
+        host.setAttribute('data-retner-pass-modal', '');
+        var root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+        root.appendChild(h('style', { text: POP_CSS + '@media (max-width:640px){' + POP_CSS_PHONE + '}' }));
+        if (cfg.css) root.appendChild(h('style', { text: popSafeCss(cfg.css) }));   // the merchant's own CSS, after ours so it wins
+        var shell = popShell(cfg), body = h('div');
+        shell.main.appendChild(body);
+        shell.x.addEventListener('click', function () { closeLogin(); });
+        shell.shade.addEventListener('mousedown', function (e) { if (e.target === shell.shade) closeLogin(); });
+        root.appendChild(shell.shade);
+        modal = { host: host, root: root, body: body, step: 'phone', timer: null, returnTo: document.activeElement,
+            onKey: function (e) { if (e.key === 'Escape') closeLogin(); } };
+        document.addEventListener('keydown', modal.onKey, true);
+        document.body.appendChild(host);
+        track('popup_shown', { popup: 'login' });
+        phoneStep({});
+        return true;
+    }
+
+    function setBody(kids) { modal.body.textContent = ''; kids.forEach(function (k) { if (k) modal.body.appendChild(k); }); }
+    // With the merchant's own HTML, the fields go where it says {{form}}; otherwise the form is the whole popup.
+    function paint(form) {
+        if (!cfg.html) { setBody([form]); return; }
+        var own = popSafeHtml(cfg.html, { brand: cfg.brand_name, title: cfg.title, subtitle: cfg.subtitle });
+        own.slot.appendChild(form);
+        setBody([own.el]);
+    }
+    function brandFoot() { return h('div', { class: 'foot', text: 'Secured by Retner' }); }
+
+    function phoneStep(keep) {
+        if (!modal) return;
+        modal.step = 'phone';
+        var def = keep.country || cfg.country || 'IN';
+        var select = h('select', { 'aria-label': 'Country code' }, COUNTRIES.map(function (c) { return h('option', { value: c[0], selected: c[0] === def, text: c[1] + ' ' + c[0] }); }));
+        var input = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: 'Mobile number', 'aria-label': 'Mobile number', maxlength: '15', value: keep.digits || '' });
+        var consent = cfg.consent ? h('input', { type: 'checkbox', checked: keep.consent !== undefined ? keep.consent : !!cfg.consent.checked }) : null;
+        var err = h('div', { class: 'err', role: 'alert' });
+        var btn = h('button', { class: 'btn', type: 'submit', text: 'Continue' });
+        var form = h('form', { novalidate: true, onsubmit: function (e) {
+            e.preventDefault();
+            var digits = input.value.replace(/\D/g, '').replace(/^0+/, ''), c = COUNTRIES.filter(function (x) { return x[0] === select.value; })[0] || COUNTRIES[0];
+            if (c[0] === 'IN' ? !/^[6-9]\d{9}$/.test(digits) : digits.length < 6 || digits.length > 14) { err.textContent = 'Enter a valid mobile number.'; input.focus(); return; }
+            var data = { country: c[0], digits: digits, phone: c[1] + digits, consent: consent ? consent.checked : false };
+            btn.disabled = true; btn.textContent = 'Sending code\u2026'; err.textContent = '';
+            api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
+                if (!modal) return;
+                if (r.data.success) { track('popup_submitted', { popup: 'login', step: 'phone', via: r.data.via }); codeStep(data, r.data); return; }
+                btn.disabled = false; btn.textContent = 'Continue'; err.textContent = r.data.error || 'We could not send the code. Please try again.';
+            });
+        } }, [
+            cfg.html ? null : popHead(cfg, iconSvg(26), cfg.title || 'Log in or sign up', cfg.subtitle || ''),
+            h('div', { class: 'row' }, [select, input]),
+            consent ? h('label', { class: 'check' }, [consent, h('span', { text: cfg.consent.text })]) : null,
+            err, btn, brandFoot()]);
+        paint(form);
+        setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
+    }
+
+    function codeStep(data, sent) {
+        if (!modal) return;
+        modal.step = 'code';
+        var names = { whatsapp: 'WhatsApp', sms: 'SMS', test: 'SMS' };
+        var input = h('input', { class: 'code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]*', maxlength: '6', placeholder: '\u2022\u2022\u2022\u2022\u2022\u2022', 'aria-label': '6-digit code' });
+        var err = h('div', { class: 'err', role: 'alert' });
+        var btn = h('button', { class: 'btn', type: 'submit', text: 'Verify' });
+        var resend = h('button', { class: 'link', type: 'button', disabled: true });
+        var other = (sent.other_channels || [])[0];
+        var switchBtn = other ? h('button', { class: 'link', type: 'button', disabled: true, text: 'Send by ' + (names[other] || other) }) : null;
+        var busy = false;
+        function countdown(seconds) {
+            var left = seconds;
+            if (modal.timer) clearInterval(modal.timer);
+            var tick = function () {
+                if (left > 0) { resend.disabled = true; resend.textContent = 'Resend code in ' + left + 's'; if (switchBtn) switchBtn.disabled = true; left--; return; }
+                clearInterval(modal.timer); modal.timer = null; resend.disabled = false; resend.textContent = 'Resend code'; if (switchBtn) switchBtn.disabled = false;
+            };
+            tick(); modal.timer = setInterval(tick, 1000);
+        }
+        function sendAgain(channel) {
+            err.textContent = ''; resend.disabled = true; if (switchBtn) switchBtn.disabled = true;
+            api('otp/send', { phone: data.phone, country: data.country, channel: channel }).then(function (r) {
+                if (!modal) return;
+                if (r.data.success) { codeStep(data, r.data); return; }
+                err.textContent = r.data.error || 'We could not send the code.'; countdown(r.data.retry_in ? Math.min(60, r.data.retry_in) : 5);
+            });
+        }
+        resend.addEventListener('click', function () { sendAgain(sent.via === 'test' ? undefined : sent.via); });
+        if (switchBtn) switchBtn.addEventListener('click', function () { sendAgain(other); });
+        function submit() {
+            var code = input.value.replace(/\D/g, '');
+            if (busy) return;
+            if (code.length !== 6) { err.textContent = 'Enter the 6-digit code.'; return; }
+            busy = true; btn.disabled = true; btn.textContent = 'Checking\u2026'; err.textContent = '';
+            api('otp/verify', { phone: data.phone, country: data.country, code: code, consent: data.consent, vid: visitorId(), page: location.pathname }).then(function (r) {
+                if (!modal) return;
+                busy = false;
+                if (r.data.success && r.data.token) { loggedIn(r.data, data); return; }
+                btn.disabled = false; btn.textContent = 'Verify'; input.value = ''; input.focus();
+                err.textContent = r.data.error || 'That code is not right.';
+            });
+        }
+        input.addEventListener('input', function () { input.value = input.value.replace(/\D/g, '').slice(0, 6); if (input.value.length === 6) submit(); });
+        paint(h('form', { novalidate: true, onsubmit: function (e) { e.preventDefault(); submit(); } }, [
+            popHead(cfg.html ? null : cfg, cfg.html ? null : iconSvg(26), 'Enter the code', 'We sent a 6-digit code to ' + (sent.to || data.phone) + ' on ' + (names[sent.via] || 'SMS') + '.'),
+            input, err, btn,
+            h('div', { class: 'links' }, [resend, switchBtn, h('button', { class: 'link', type: 'button', text: 'Change number', onclick: function () { if (modal.timer) clearInterval(modal.timer); phoneStep(data); } })]),
+            brandFoot()]));
+        countdown(sent.resend_in || 30);
+        setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
+    }
+
+    function loggedIn(res, data) {
+        setSession(res.token, res.expires_at, res.profile);
+        track('popup_submitted', { popup: 'login', step: 'code', consent: !!data.consent, new_customer: !!res.new_customer });
+        try { document.dispatchEvent(new CustomEvent('retner:login', { detail: { new_customer: !!res.new_customer } })); } catch (e) {}
+        var name = res.profile && res.profile.first_name;
+        setBody([h('div', { class: 'center' }, [h('div', { class: 'ok', text: '\u2713' }), h('h2', { text: name ? 'Welcome back, ' + name : 'You are logged in' }),
+            h('p', { text: accountEl() || res.after_login !== 'stay' ? 'Opening your account\u2026' : 'You can keep shopping.' })])]);
+        modal.step = 'done';
+        setTimeout(function () {
+            if (accountEl()) { closeLogin('done'); renderAccount(); }
+            else if (res.after_login === 'stay') closeLogin('done');
+            else location.href = ACCOUNT_URL;
+        }, 900);
+    }
+
+    // ------------------------------------------------------------ account page
+    function accountEl() { return document.getElementById('retner-pass-account'); }
+
+    var ACCOUNT_CSS = ':host{display:block;color:#111827;font-family:inherit;font-size:15px;line-height:1.5;text-align:left}*{box-sizing:border-box}' +
+        '.wrap{max-width:1040px;margin:0 auto}.top{display:flex;align-items:center;gap:14px;margin-bottom:22px}.avatar{width:52px;height:52px;border-radius:50%;background:var(--a);color:var(--on);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:19px;flex:none}' +
+        '.top h1{margin:0;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.01em;color:inherit}.top p{margin:2px 0 0;color:#6b7280;font-size:14px}.grow{flex:1;min-width:0}' +
+        '.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px;align-items:start}@media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}.top h1{font-size:20px}}' +
+        '.col{display:flex;flex-direction:column;gap:18px;min-width:0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:18px;min-width:0}' +
+        '.card h2{margin:0;font-size:16px;font-weight:700;color:#111827}.head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}' +
+        '.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 16px;border-radius:10px;border:1.5px solid var(--a);background:var(--a);color:var(--on);font:600 14px/1 inherit;font-family:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}' +
+        '.btn.ghost{background:#fff;color:#111827;border-color:#d1d5db}.btn.small{min-height:36px;padding:0 12px;font-size:13px}.btn[disabled]{opacity:.55;cursor:default}.btn.wide{width:100%}' +
+        '.link{border:0;background:none;padding:6px 0;font:600 13.5px/1.2 inherit;font-family:inherit;color:var(--a);cursor:pointer;text-decoration:underline;text-underline-offset:3px}.link.danger{color:#b91c1c}' +
+        '.rowi{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #f1f2f4}.rowi:first-of-type{border-top:0}.rowi .k{font-size:12.5px;color:#6b7280}.rowi .v{font-weight:600;overflow-wrap:anywhere}' +
+        '.pill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;background:#f3f4f6;color:#374151;white-space:nowrap}.pill.good{background:#dcfce7;color:#166534}.pill.warn{background:#fef3c7;color:#92400e}.pill.bad{background:#fee2e2;color:#991b1b}.pill.info{background:#dbeafe;color:#1e40af}' +
+        '.bar{height:8px;border-radius:999px;background:#eef0f3;overflow:hidden;margin:10px 0 6px}.bar i{display:block;height:100%;background:var(--a);border-radius:999px}' +
+        '.todo{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;margin-top:8px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;font:600 14px/1.3 inherit;font-family:inherit;color:#111827;cursor:pointer;text-align:left}.todo:hover{border-color:var(--a)}.todo span{flex:1}.todo b{color:var(--a);font-size:18px;line-height:1}' +
+        '.addr{border:1px solid #e5e7eb;border-radius:12px;padding:13px 14px;margin-top:10px}.addr p{margin:0;color:#374151}.addr .nm{font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.acts{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px}' +
+        '.order{border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-top:10px}.order .oh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}.order .on{font-weight:700}.order .od{color:#6b7280;font-size:13px}' +
+        '.items{display:flex;gap:10px;margin:12px 0;align-items:center;min-width:0}.thumb{width:56px;height:56px;border-radius:10px;border:1px solid #e5e7eb;object-fit:cover;background:#f3f4f6;flex:none}.thumb.ph{display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:12px;font-weight:600}' +
+        '.ititle{min-width:0;flex:1;font-size:14px;color:#374151;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.of{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.total{font-weight:700}.oa{display:flex;gap:8px;flex-wrap:wrap}' +
+        '.empty{text-align:center;padding:22px 10px;color:#6b7280}.empty p{margin:0 0 12px}.muted{color:#6b7280;font-size:13px}.skel{height:120px;border-radius:16px;background:linear-gradient(90deg,#f3f4f6,#e9ebef,#f3f4f6);background-size:200% 100%;animation:sh 1.2s linear infinite}@keyframes sh{to{background-position:-200% 0}}' +
+        '@media (prefers-reduced-motion:reduce){.skel{animation:none}}' +
+        '.dshade{position:fixed;inset:0;background:rgba(17,24,39,.55);-webkit-backdrop-filter:var(--bf,none);backdrop-filter:var(--bf,none);display:flex;align-items:center;justify-content:center;padding:16px;z-index:2147482000;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}' +
+        '.dlg{width:100%;max-width:460px;max-height:92vh;overflow:auto;background:#fff;color:#111827;border-radius:16px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.28)}@media (max-width:520px){.dshade{align-items:flex-end;padding:0}.dlg{max-width:none;border-radius:18px 18px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom))}}' +
+        '.dlg h3{margin:0;font-size:18px;font-weight:700}.dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.x{width:36px;height:36px;border:0;background:transparent;border-radius:50%;cursor:pointer;color:#6b7280;font-size:22px;line-height:1}.x:hover{background:#f3f4f6}' +
+        'label.f{display:block;font-size:13px;font-weight:600;color:#374151;margin-top:12px}label.f input,label.f select{display:block;width:100%;height:46px;margin-top:5px;border:1.5px solid #d1d5db;border-radius:10px;padding:0 12px;font:400 16px/1 inherit;font-family:inherit;color:#111827;background:#fff;outline:none}' +
+        'label.f input:focus,label.f select:focus{border-color:var(--a)}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.chk{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px;color:#374151}.chk input{width:18px;height:18px;accent-color:var(--a)}' +
+        '.err{min-height:20px;margin-top:10px;font-size:13px;color:#b91c1c}.dact{display:flex;gap:10px;margin-top:6px}.dact .btn{flex:1;min-height:46px}' +
+        '.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 18px;border-radius:999px;font-size:14px;z-index:2147482500;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:90vw}';
+
+    function toast(text) {
+        if (!accountView) return;
+        var t = h('div', { class: 'toast', role: 'status', text: text });
+        accountView.root.appendChild(t);
+        setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 2600);
+    }
+    function dialog(title, build) {
+        var body = h('div');
+        function close() { document.removeEventListener('keydown', onKey, true); if (shade.parentNode) shade.parentNode.removeChild(shade); }
+        function onKey(e) { if (e.key === 'Escape') close(); }
+        var shade = h('div', { class: 'dshade', onmousedown: function (e) { if (e.target === shade) close(); } },
+            h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [
+                h('div', { class: 'dh' }, [h('h3', { text: title }), h('button', { class: 'x', type: 'button', 'aria-label': 'Close', onclick: close }, '\u00d7')]), body]));
+        document.addEventListener('keydown', onKey, true);
+        accountView.root.appendChild(shade);
+        build(body, close);
+        var first = body.querySelector('input, select'); if (first) setTimeout(function () { try { first.focus(); } catch (e) {} }, 60);
+    }
+    function field(label, attrs) { var input = h('input', attrs); return { el: h('label', { class: 'f' }, [label, input]), input: input }; }
+    // Runs an account call; an expired login sends the shopper back to the login popup.
+    function call(path, body, btn, err, busyText) {
+        var s = session();
+        if (!s) { renderAccount(); return Promise.resolve(null); }
+        var text = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; if (busyText) btn.textContent = busyText; }
+        if (err) err.textContent = '';
+        body = body || {}; body.token = s.t;
+        return api(path, body).then(function (r) {
+            if (btn) { btn.disabled = false; btn.textContent = text; }
+            if (r.status === 401 || r.data.code === 'session') { clearSession(); renderAccount(); return null; }
+            if (!r.data.success) { if (err) err.textContent = r.data.error || 'Something went wrong. Please try again.'; else toast(r.data.error || 'Something went wrong.'); return null; }
+            return r.data;
+        });
+    }
+
+    function money(amount, currency) {
+        try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'INR', maximumFractionDigits: 2 }).format(Number(amount) || 0); }
+        catch (e) { return (currency || '') + ' ' + amount; }
+    }
+    function day(iso) { try { return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return ''; } }
+    function orderStatus(o) {
+        if (o.cancelled) return ['Cancelled', 'bad'];
+        if (o.payment === 'REFUNDED') return ['Refunded', 'warn'];
+        if (o.fulfillment === 'FULFILLED') return ['Shipped', 'good'];
+        if (o.fulfillment === 'PARTIALLY_FULFILLED') return ['Partly shipped', 'info'];
+        if (o.fulfillment === 'RESTOCKED') return ['Returned', 'warn'];
+        if (o.fulfillment === 'ON_HOLD') return ['On hold', 'warn'];
+        return ['Processing', 'info'];
+    }
+
+    function editName(state) {
+        dialog('Your name', function (body, close) {
+            var first = field('First name', { type: 'text', autocomplete: 'given-name', maxlength: '80', value: state.profile.first_name || '' });
+            var last = field('Last name', { type: 'text', autocomplete: 'family-name', maxlength: '80', value: state.profile.last_name || '' });
+            var err = h('div', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Save' });
+            body.appendChild(h('form', { novalidate: true, onsubmit: function (e) {
+                e.preventDefault();
+                if (!first.input.value.trim()) { err.textContent = 'Enter your first name.'; return; }
+                call('name', { first_name: first.input.value.trim(), last_name: last.input.value.trim() }, btn, err, 'Saving\u2026').then(function (d) {
+                    if (!d) return;
+                    var s = session(); if (s) { s.n = d.profile.first_name; write(TOKEN_KEY, s); }
+                    close(); toast('Name saved'); loadAccount();
+                });
+            } }, [h('div', { class: 'two' }, [first.el, last.el]), err, h('div', { class: 'dact' }, btn)]));
+        });
+    }
+
+    function editEmail(state) {
+        dialog(state.profile.email ? 'Verify your email' : 'Add your email', function (body, close) {
+            function askEmail(value) {
+                body.textContent = '';
+                var email = field('Email address', { type: 'email', autocomplete: 'email', inputmode: 'email', maxlength: '200', value: value || '' });
+                var err = h('div', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Send code' });
+                body.appendChild(h('form', { novalidate: true, onsubmit: function (e) {
+                    e.preventDefault();
+                    var v = email.input.value.trim();
+                    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { err.textContent = 'Enter a valid email address.'; return; }
+                    call('email/send', { email: v }, btn, err, 'Sending\u2026').then(function (d) { if (d) askCode(v, d); });
+                } }, [h('p', { class: 'muted', text: 'We will email you a 6-digit code to confirm it is yours.' }), email.el, err, h('div', { class: 'dact' }, btn)]));
+                setTimeout(function () { try { email.input.focus(); } catch (e) {} }, 60);
+            }
+            function askCode(email, sent) {
+                body.textContent = '';
+                var code = field('6-digit code', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6' });
+                var err = h('div', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Verify' });
+                body.appendChild(h('form', { novalidate: true, onsubmit: function (e) {
+                    e.preventDefault();
+                    var v = code.input.value.replace(/\D/g, '');
+                    if (v.length !== 6) { err.textContent = 'Enter the 6-digit code.'; return; }
+                    call('email/verify', { email: email, code: v }, btn, err, 'Checking\u2026').then(function (d) { if (!d) return; close(); toast('Email verified'); loadAccount(); });
+                } }, [h('p', { class: 'muted', text: 'Enter the code we sent to ' + (sent.to || email) + '.' }), code.el, err,
+                    h('div', { class: 'dact' }, [h('button', { class: 'btn ghost', type: 'button', text: 'Change email', onclick: function () { askEmail(email); } }), btn])]));
+                setTimeout(function () { try { code.input.focus(); } catch (e) {} }, 60);
+            }
+            askEmail(state.profile.email);
+        });
+    }
+
+    function editAddress(state, a) {
+        var p = state.profile, cur = a || {};
+        dialog(a ? 'Edit address' : 'Add address', function (body, close) {
+            var first = field('First name', { type: 'text', autocomplete: 'given-name', maxlength: '60', value: cur.first_name || p.first_name || '' });
+            var last = field('Last name', { type: 'text', autocomplete: 'family-name', maxlength: '60', value: cur.last_name || p.last_name || '' });
+            var phone = field('Phone', { type: 'tel', autocomplete: 'tel', maxlength: '20', value: cur.phone || p.phone || '' });
+            var a1 = field('House / flat, street', { type: 'text', autocomplete: 'address-line1', maxlength: '120', value: cur.address1 || '' });
+            var a2 = field('Area, landmark (optional)', { type: 'text', autocomplete: 'address-line2', maxlength: '120', value: cur.address2 || '' });
+            var city = field('City', { type: 'text', autocomplete: 'address-level2', maxlength: '60', value: cur.city || '' });
+            var zip = field('PIN / ZIP code', { type: 'text', autocomplete: 'postal-code', maxlength: '12', value: cur.zip || '' });
+            var cc = cur.country_code || (cfg && cfg.country) || 'IN';
+            var known = COUNTRIES.some(function (c) { return c[0] === cc; });
+            var country = h('select', { autocomplete: 'country' }, COUNTRIES.map(function (c) { return h('option', { value: c[0], selected: c[0] === cc, text: c[2] }); })
+                .concat(known ? [] : [h('option', { value: cc, selected: true, text: cur.country || cc })]));
+            var stateBox = h('div');
+            var stateInput = null;
+            function drawState() {
+                stateBox.textContent = '';
+                if (country.value === 'IN') {
+                    stateInput = h('select', { autocomplete: 'address-level1' }, [h('option', { value: '', text: 'Select state' })].concat(IN_STATES.map(function (s) { return h('option', { value: s[0], selected: s[0] === cur.province_code, text: s[1] }); })));
+                    stateBox.appendChild(h('label', { class: 'f' }, ['State', stateInput]));
+                } else {
+                    stateInput = h('input', { type: 'text', autocomplete: 'address-level1', maxlength: '6', placeholder: 'For example CA', value: country.value === cur.country_code ? cur.province_code || '' : '' });
+                    stateBox.appendChild(h('label', { class: 'f' }, ['State / province code (optional)', stateInput]));
+                }
+            }
+            country.addEventListener('change', drawState); drawState();
+            var def = h('input', { type: 'checkbox', checked: a ? !!a.is_default : !state.addresses.length });
+            var err = h('div', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Save address' });
+            body.appendChild(h('form', { novalidate: true, onsubmit: function (e) {
+                e.preventDefault();
+                if (!first.input.value.trim() || !a1.input.value.trim() || !city.input.value.trim() || !zip.input.value.trim()) { err.textContent = 'Please fill in the name, address, city and PIN / ZIP code.'; return; }
+                if (country.value === 'IN' && !/^\d{6}$/.test(zip.input.value.trim())) { err.textContent = 'Enter a 6-digit PIN code.'; return; }
+                if (country.value === 'IN' && !stateInput.value) { err.textContent = 'Select your state.'; return; }
+                call('address/save', { id: a ? a.id : undefined, make_default: def.checked, address: { first_name: first.input.value, last_name: last.input.value, phone: phone.input.value, address1: a1.input.value,
+                    address2: a2.input.value, city: city.input.value, zip: zip.input.value, country_code: country.value, province_code: stateInput.value } }, btn, err, 'Saving\u2026')
+                    .then(function (d) { if (!d) return; close(); toast('Address saved'); loadAccount(); });
+            } }, [h('div', { class: 'two' }, [first.el, last.el]), phone.el, a1.el, a2.el, h('div', { class: 'two' }, [city.el, zip.el]),
+                h('div', { class: 'two' }, [h('label', { class: 'f' }, ['Country', country]), stateBox]),
+                h('label', { class: 'chk' }, [def, 'Use as my default address']), err, h('div', { class: 'dact' }, btn)]));
+        });
+    }
+
+    function removeAddress(a) {
+        dialog('Remove this address?', function (body, close) {
+            var err = h('div', { class: 'err', role: 'alert' });
+            var btn = h('button', { class: 'btn', type: 'button', text: 'Remove', onclick: function () {
+                call('address/delete', { id: a.id }, btn, err, 'Removing\u2026').then(function (d) { if (!d) return; close(); toast('Address removed'); loadAccount(); });
+            } });
+            body.appendChild(h('div', {}, [h('p', { class: 'muted', text: [a.address1, a.city, a.zip].filter(Boolean).join(', ') }), err,
+                h('div', { class: 'dact' }, [h('button', { class: 'btn ghost', type: 'button', text: 'Keep it', onclick: close }), btn])]));
+        });
+    }
+
+    function addressCard(state, a) {
+        return h('div', { class: 'addr' }, [
+            h('p', { class: 'nm' }, [[a.first_name, a.last_name].filter(Boolean).join(' ') || 'Address', a.is_default ? h('span', { class: 'pill good', text: 'Default' }) : null]),
+            h('p', { text: [a.address1, a.address2].filter(Boolean).join(', ') }),
+            h('p', { text: [a.city, a.province, a.zip].filter(Boolean).join(', ') + (a.country ? ', ' + a.country : '') }),
+            a.phone ? h('p', { class: 'muted', text: a.phone }) : null,
+            h('div', { class: 'acts' }, [
+                h('button', { class: 'link', type: 'button', text: 'Edit', onclick: function () { editAddress(state, a); } }),
+                a.is_default ? null : h('button', { class: 'link', type: 'button', text: 'Make default', onclick: function (e) { call('address/default', { id: a.id }, e.target).then(function (d) { if (d) { toast('Default address updated'); loadAccount(); } }); } }),
+                h('button', { class: 'link danger', type: 'button', text: 'Remove', onclick: function () { removeAddress(a); } })])]);
+    }
+
+    function orderCard(o) {
+        var st = orderStatus(o), first = o.items[0] || {}, more = Math.max(0, o.item_count - (first.quantity || 1));
+        var again = o.items.filter(function (i) { return i.variant_id && i.available; }).map(function (i) { return i.variant_id + ':' + i.quantity; });
+        var okUrl = function (u) { return u && /^https?:\/\//i.test(String(u)) ? String(u) : null; };
+        var trackUrl = okUrl(o.tracking && o.tracking.url);
+        var track = trackUrl || okUrl(o.status_url);
+        return h('div', { class: 'order' }, [
+            h('div', { class: 'oh' }, [h('div', {}, [h('div', { class: 'on', text: 'Order ' + o.name }), h('div', { class: 'od', text: day(o.at) })]), h('span', { class: 'pill ' + st[1], text: st[0] })]),
+            h('div', { class: 'items' }, [
+                first.image ? h('img', { class: 'thumb', src: first.image, alt: '', loading: 'lazy', width: '56', height: '56' }) : h('div', { class: 'thumb ph', text: 'Item' }),
+                h('div', { class: 'ititle', text: (first.title || 'Your items') + (first.quantity > 1 ? ' \u00d7 ' + first.quantity : '') + (more > 0 ? ' and ' + more + ' more' : '') })]),
+            h('div', { class: 'of' }, [h('div', { class: 'total', text: money(o.total, o.currency) }),
+                h('div', { class: 'oa' }, [
+                    again.length ? h('a', { class: 'btn ghost small', href: '/cart/' + again.join(',') + '?storefront=true', text: 'Buy again' }) : null,
+                    track ? h('a', { class: 'btn small', href: track, target: '_blank', rel: 'noopener', text: trackUrl ? 'Track order' : 'View order' }) : null])])]);
+    }
+
+    function drawAccount(state) {
+        var p = state.profile, access = state.access || {}, addresses = state.addresses || [], orders = state.orders || [];
+        var wrap = accountView.wrap;
+        wrap.textContent = '';
+        var initials = ((p.first_name || '').charAt(0) + (p.last_name || '').charAt(0)).toUpperCase();
+        var avatar = h('div', { class: 'avatar', text: initials });
+        if (!initials) {   // no name yet: a plain person shape
+            var ns = 'http://www.w3.org/2000/svg', pic = document.createElementNS(ns, 'svg'), shape = document.createElementNS(ns, 'path');
+            pic.setAttribute('viewBox', '0 0 24 24'); pic.setAttribute('width', '26'); pic.setAttribute('height', '26'); pic.setAttribute('aria-hidden', 'true');
+            shape.setAttribute('d', 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z'); shape.setAttribute('fill', 'currentColor');
+            pic.appendChild(shape); avatar.appendChild(pic);
+        }
+        wrap.appendChild(h('div', { class: 'top' }, [avatar,
+            h('div', { class: 'grow' }, [h('h1', { text: p.first_name ? 'Welcome, ' + p.first_name : 'Welcome' }), h('p', { text: p.phone })]),
+            h('button', { class: 'btn ghost small', type: 'button', text: 'Log out', onclick: logout })]));
+
+        var todo = [];
+        if (!p.first_name) todo.push(['Add your name', function () { editName(state); }]);
+        if (!p.email_verified) todo.push([p.email ? 'Verify your email' : 'Add your email', function () { editEmail(state); }]);
+        if (access.customers && !addresses.length) todo.push(['Add a delivery address', function () { editAddress(state, null); }]);
+        var steps = access.customers ? 3 : 2, done = steps - todo.length;
+        var left = h('div', { class: 'col' }), right = h('div', { class: 'col' });
+        if (todo.length) {
+            left.appendChild(h('div', { class: 'card' }, [h('h2', { text: 'Complete your profile' }),
+                h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round((done / steps) * 100) + '%' })), h('div', { class: 'muted', text: done + ' of ' + steps + ' done' })]
+                .concat(todo.map(function (t) { return h('button', { class: 'todo', type: 'button', onclick: t[1] }, [h('span', { text: t[0] }), h('b', { text: '\u203a' })]); }))));
+        }
+        left.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, h('h2', { text: 'Profile' })),
+            h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Name' }), h('div', { class: 'v', text: p.name || 'Not added yet' })]), h('button', { class: 'link', type: 'button', text: p.name ? 'Edit' : 'Add', onclick: function () { editName(state); } })]),
+            h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Mobile' }), h('div', { class: 'v', text: p.phone })]), h('span', { class: 'pill good', text: '\u2713 Verified' })]),
+            h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Email' }), h('div', { class: 'v', text: p.email || 'Not added yet' })]),
+                p.email_verified ? h('span', { class: 'pill good', text: '\u2713 Verified' }) : h('button', { class: 'link', type: 'button', text: p.email ? 'Verify' : 'Add', onclick: function () { editEmail(state); } })])]));
+
+        if (access.customers) {
+            var shown = addresses.slice(0, 1), rest = addresses.slice(1);
+            var list = h('div', {}, shown.map(function (a) { return addressCard(state, a); }));
+            var more = rest.length ? h('button', { class: 'link', type: 'button', text: 'View all (' + addresses.length + ')', onclick: function () { rest.forEach(function (a) { list.appendChild(addressCard(state, a)); }); more.parentNode.removeChild(more); } }) : null;
+            right.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, [h('h2', { text: 'Addresses' }), h('button', { class: 'btn ghost small', type: 'button', text: '+ Add address', onclick: function () { editAddress(state, null); } })]),
+                addresses.length ? list : h('div', { class: 'empty' }, h('p', { text: 'No saved address yet. Add one to check out faster next time.' })), more]));
+        }
+        if (access.orders) {
+            right.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, h('h2', { text: 'Recent orders' })),
+                orders.length ? h('div', {}, orders.map(orderCard)) : h('div', { class: 'empty' }, [h('p', { text: 'You have not placed an order yet.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Start shopping' })])]));
+        }
+        if (!access.customers && !access.orders) {
+            right.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: 'You are logged in. Keep shopping and check out faster with your saved details.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Continue shopping' })])));
+        }
+        wrap.appendChild(h('div', { class: 'grid' }, [left, right]));
+    }
+
+    function logout() {
+        var s = session();
+        clearSession();
+        var leave = function () { location.href = '/'; };
+        if (s) api('logout', { token: s.t }).then(leave); else leave();
+    }
+
+    function loadAccount() {
+        var s = session();
+        if (!s || !accountView) { renderAccount(); return; }
+        if (!accountView.state) { accountView.wrap.textContent = ''; accountView.wrap.appendChild(h('div', { class: 'col' }, [h('div', { class: 'skel' }), h('div', { class: 'skel' })])); }
+        api('me', { token: s.t }).then(function (r) {
+            if (!accountView) return;
+            if (r.status === 401 || r.data.code === 'session') { clearSession(); accountView.state = null; renderAccount(); return; }
+            if (!r.data.success) {
+                if (accountView.state) { toast(r.data.error || 'Could not refresh your account.'); return; }
+                accountView.wrap.textContent = '';
+                accountView.wrap.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: r.data.error || 'We could not load your account.' }), h('button', { class: 'btn', type: 'button', text: 'Try again', onclick: loadAccount })])));
+                return;
+            }
+            accountView.state = r.data;
+            drawAccount(r.data);
+        });
+    }
+
+    function renderAccount() {
+        var mount = accountEl();
+        if (!mount) return;
+        if (!accountView) {
+            mount.textContent = '';
+            var host = document.createElement('div');
+            var root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+            root.appendChild(h('style', { text: ACCOUNT_CSS }));
+            var wrap = h('div', { class: 'wrap' });
+            root.appendChild(wrap);
+            mount.appendChild(host);
+            accountView = { host: host, root: root, wrap: wrap, state: null };
+            try { document.title = 'My account'; } catch (e) {}
+        }
+        accountView.host.style.setProperty('--a', accent());
+        accountView.host.style.setProperty('--on', onAccent(accent()));
+        accountView.host.style.setProperty('--bf', cfg && (cfg.backdrop === 'dim' || cfg.backdrop === 'clear') ? 'none' : 'blur(10px)');
+        var wrapEl = accountView.wrap;
+        if (!cfg || !cfg.enabled) {
+            wrapEl.textContent = '';
+            wrapEl.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: 'Login is not available on this store right now.' }), h('a', { class: 'btn', href: '/', text: 'Back to the store' })])));
+            return;
+        }
+        if (!session()) {
+            accountView.state = null;
+            wrapEl.textContent = '';
+            wrapEl.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: 'Log in with your mobile number to see your orders and addresses.' }), h('button', { class: 'btn', type: 'button', text: 'Log in', onclick: openLogin })])));
+            openLogin();
+            return;
+        }
+        loadAccount();
+    }
+
+    // ------------------------------------------------------------ start
+    function configure(pass) {
+        var next = pass && pass.enabled ? pass : null;
+        write(CFG_KEY, next || { enabled: false });
+        cfg = next;
+        if (cfg && cfg.replace_icon) { swapIcons(); watch(); } else { unwatch(); restoreIcons(); }
+        if (!cfg && modal) closeLogin('done');
+        if (accountEl()) renderAccount();
+    }
+
+    window.RetnerPass = {
+        open: function () { return cfg && cfg.enabled ? (go(), true) : false; },
+        logout: logout,
+        isLoggedIn: function () { return !!session(); },
+        configure: configure,
+        accountUrl: ACCOUNT_URL
+    };
+
+    function start() {
+        var fresh = window.__retnerConfig, cached = read(CFG_KEY), settled = !!fresh;
+        if (fresh) configure(fresh.pass);
+        else if (cached && cached.enabled) { cfg = cached; if (cfg.replace_icon) { swapIcons(); watch(); } if (accountEl()) renderAccount(); }
+        window.addEventListener('retner:config', function (e) { settled = true; configure(e.detail && e.detail.pass); });
+        // The account page must not wait for the popup script: ask for the settings ourselves if nothing arrives.
+        setTimeout(function () {
+            if (settled) return;
+            fetch('/apps/push/config').then(function (r) { return r.json(); }).then(function (c) { if (!settled) configure(c && c.pass); }).catch(function () { if (!cfg && accountEl()) renderAccount(); });
+        }, accountEl() && !cfg ? 0 : 4000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

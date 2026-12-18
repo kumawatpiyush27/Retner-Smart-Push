@@ -32,8 +32,10 @@ export const loader = async ({ request }) => {
       Object.assign(popup, popup.push || {}, { v: 3, push: popup.push, lead: popup.lead || null, brand: popup.brand || null, icon: popup.icon || null,
         collect: lead.enabled ? lead.collect : "none", collect_required: !!lead.required, consent_text: lead.consent_text || "", country: lead.country || "IN", reward_code: lead.reward_code || "" });
     }
+    // Retner Pass (OTP login): only what the storefront script needs, and only when it can run.
+    const pass = popupRes.ok && popupRes.data.pass && popupRes.data.pass.enabled && !proxy.headless ? popupRes.data.pass : null;
     return cors(proxy, json(
-      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup, store_logo: row.logo_url || "", store_name: row.store_name || "" },
+      { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup, pass, store_logo: row.logo_url || "", store_name: row.store_name || "" },
       { headers: { "Cache-Control": "public, max-age=300" } }
     ));
   } catch (e) {

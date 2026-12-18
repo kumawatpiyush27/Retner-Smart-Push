@@ -264,6 +264,22 @@
 
 <script src="{{ 'retner-events.js' | asset_url }}" defer></script>
 <script src="{{ 'retner-push.js' | asset_url }}" defer></script>
+<script>
+  // Retner Pass (login with a one-time code): the script is loaded only on stores that
+  // switched it on. The last known setting is remembered so the account icon is ready
+  // before /apps/push/config answers.
+  (function () {
+    var src = {{ 'retner-pass.js' | asset_url | json }}, loaded = false;
+    window.__retnerPassLoad = function () {
+      if (loaded) return; loaded = true;
+      var s = document.createElement('script'); s.src = src; s.defer = true; document.head.appendChild(s);
+    };
+    try {
+      var c = JSON.parse(localStorage.getItem('retner_pass_cfg') || 'null');
+      if ((c && c.enabled) || window.__retnerPassAccount) window.__retnerPassLoad();
+    } catch (e) { if (window.__retnerPassAccount) window.__retnerPassLoad(); }
+  })();
+</script>
 
 <script>
   (function() {
@@ -637,6 +653,13 @@
         try {
           var response = await fetch('/apps/push/config'); var config = await response.json();
           if (config.success) {
+            // Login with OTP (retner-pass.js): hand over the setting, load the script when it is on.
+            try {
+              window.__retnerConfig = config;
+              if (config.pass && config.pass.enabled) window.__retnerPassLoad();
+              else { try { localStorage.setItem('retner_pass_cfg', JSON.stringify({ enabled: false })); } catch (e2) {} }
+              window.dispatchEvent(new CustomEvent('retner:config', { detail: config }));
+            } catch (e1) {}
             storeLogo = config.store_logo || '';
             var pp = config.popup;
             if (pp && typeof pp === 'object') {
