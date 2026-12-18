@@ -15,6 +15,7 @@ export const loader = async () => json({ status: "Active", method: "POST require
 const clean = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n) : "");
 const VID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_RE = /^[A-Za-z0-9_-]{40,50}$/;
+const EVENT_KINDS = ["view", "wb_view", "return"];
 
 function clientIp(request) {
   // Never x-real-ip: behind the app proxy that is Shopify's server, shared by every shopper.
@@ -67,7 +68,8 @@ const handlers = {
       method: "POST",
       body: {
         phone: clean(data.phone, 30), country: clean(data.country, 2), code: clean(data.code, 6), vid: VID_RE.test(data.vid || "") ? data.vid : undefined,
-        consent: data.consent === true, page: clean(data.page, 300), client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300),
+        consent: data.consent === true, name: clean(data.name, 80) || undefined, back: data.back === true,
+        page: clean(data.page, 300), client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300),
       },
     });
     const fail = relayed(r, "We could not check the code. Please try again.");
@@ -159,6 +161,15 @@ const handlers = {
     if (!s.customerId) return { body: { success: false, error: "Addresses are not available right now." }, status: 409 };
     const r = await setDefaultAddress(shop, s.customerId, clean(data.id, 120));
     return r.ok ? { body: { success: true } } : { body: { success: false, error: r.error }, status: r.denied ? 409 : 400 };
+  },
+
+  // Counts for the merchant's dashboard (popup shown, shopper came back). Nothing personal, and never an error for the shopper.
+  event: async ({ shop, data, request }) => {
+    const kind = clean(data.kind, 12);
+    if (!EVENT_KINDS.includes(kind)) return { body: { success: false }, status: 400 };
+    const token = clean(data.token, 60);
+    await backendFetch(shop, "/my-store/pass/event", { method: "POST", body: { kind, token: TOKEN_RE.test(token) ? token : undefined, client_ip: clientIp(request) } }).catch(() => null);
+    return { body: { success: true } };
   },
 
   logout: async ({ shop, data }) => {

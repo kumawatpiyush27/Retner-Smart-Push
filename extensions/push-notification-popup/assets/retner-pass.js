@@ -3,7 +3,8 @@
 //     "replace the account icon" on): shows the Retner icon and opens the login
 //     popup instead of Shopify's login page.
 //  2. Login popup: mobile number -> 6-digit code (WhatsApp or SMS) -> logged in.
-//     Five designs, a frosted backdrop, and the merchant's own HTML and CSS (see the pass-popup block).
+//     Seven designs, a frosted backdrop, and the merchant's own HTML and CSS (see the pass-popup block).
+//     A shopper who logged in on this device before is greeted with "Welcome back, continue as +91 ......1209".
 //  3. Account page (/apps/push/account): profile, addresses and recent orders.
 // Loaded by the app embed (blocks/popup.liquid) only when login is switched on.
 // The login token lives in localStorage and travels in request bodies, because
@@ -14,7 +15,7 @@
     if (window.Shopify && window.Shopify.designMode) return;   // theme editor: leave the theme as it is
 
     var API = '/apps/push/pass/', ACCOUNT_URL = '/apps/push/account';
-    var TOKEN_KEY = 'retner_pass', CFG_KEY = 'retner_pass_cfg';
+    var TOKEN_KEY = 'retner_pass', CFG_KEY = 'retner_pass_cfg', LAST_KEY = 'retner_pass_last', SEEN_KEY = 'retner_pass_seen';
     var cfg = null, modal = null, observer = null, swapTimer = null, accountView = null;
 
     var COUNTRIES = [['IN', '+91', 'India'], ['US', '+1', 'United States'], ['GB', '+44', 'United Kingdom'], ['AE', '+971', 'United Arab Emirates'], ['SA', '+966', 'Saudi Arabia'],
@@ -68,6 +69,32 @@
     }
     function setSession(token, expires, profile) { write(TOKEN_KEY, { t: token, exp: expires, n: (profile && profile.first_name) || '' }); }
     function clearSession() { write(TOKEN_KEY, null); }
+
+    // The number that last logged in on this device ({ c: country, d: digits, cc: '+91', n: first name }), for "Welcome back".
+    function known() {
+        var k = read(LAST_KEY);
+        return k && /^[A-Z]{2}$/.test(k.c || '') && /^\d{6,14}$/.test(k.d || '') && /^\+\d{1,4}$/.test(k.cc || '') ? k : null;
+    }
+    function remember(data, profile) {
+        var c = COUNTRIES.filter(function (x) { return x[0] === data.country; })[0];
+        if (c && data.digits) write(LAST_KEY, { c: c[0], d: data.digits, cc: c[1], n: String((profile && profile.first_name) || '').slice(0, 40) });
+    }
+    // The first name is kept with the number, so the greeting can use it after the login has ended.
+    function rememberName(name) { var k = known(); if (k) { k.n = String(name || '').slice(0, 40); write(LAST_KEY, k); } }
+    function forget() { write(LAST_KEY, null); }
+    // Only the last four digits are shown.
+    function masked(k) { return k.cc + ' ' + new Array(Math.max(3, k.d.length - 4) + 1).join('\u2022') + k.d.slice(-4); }
+    function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+    // What this device already did today, so each thing is counted and shown once a day.
+    function seen() { var v = read(SEEN_KEY); return v && typeof v === 'object' ? v : {}; }
+    function mark(key, value) { var v = seen(); v[key] = value; write(SEEN_KEY, v); }
+    // Numbers for the merchant's dashboard: how many shoppers saw the popup and how many came back. No personal data.
+    function count(kind) {
+        if (seen()[kind] === today()) return;
+        mark(kind, today());
+        var s = session();
+        api('event', { kind: kind, token: s ? s.t : undefined });
+    }
 
     // ------------------------------------------------------------ the icon
     // The person outline follows the theme's icon colour; the bolt keeps the brand colours.
@@ -236,6 +263,25 @@
         '.side ul{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14.5px;line-height:1.4}.side li{display:flex;gap:9px;align-items:flex-start;overflow-wrap:anywhere}' +
         '.side li::before{content:"\u2713";flex:none;width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,.24);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}' +
         '.d-corner{align-items:flex-end;justify-content:flex-end;padding:24px}.d-corner .card{max-width:380px}' +
+        // "offer": a frosted card with the logo and a headline, and the form on a white card inside it.
+        '.d-offer .card{max-width:440px;padding:0 14px 14px;border-radius:28px;background:linear-gradient(180deg,rgba(52,54,62,.68),rgba(52,54,62,.46));-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);border:1px solid rgba(255,255,255,.42);box-shadow:0 30px 80px rgba(15,23,42,.4),inset 0 1px 0 rgba(255,255,255,.3)}' +
+        '@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.d-offer .card{background:#5b5d66}}' +
+        '.hero{padding:30px 16px 24px;text-align:center;color:#fff}.hero .logo{margin:0 auto 20px;max-width:200px;max-height:84px}.wm{font-size:26px;line-height:1.15;font-weight:800;letter-spacing:-.01em;overflow-wrap:anywhere}.hero .wm{margin-bottom:18px}' +
+        '.hero h3{margin:0;font-size:29px;line-height:1.16;font-weight:800;letter-spacing:-.01em;color:#fff;overflow-wrap:anywhere;text-shadow:0 1px 2px rgba(0,0,0,.18)}.hero p{margin:10px 0 0;font-size:17px;line-height:1.4;color:rgba(255,255,255,.95);text-shadow:0 1px 2px rgba(0,0,0,.18)}' +
+        '.d-offer .main{background:#fff;border-radius:18px;padding:22px 22px 14px}.d-offer .x{top:14px;right:14px;width:34px;height:34px;background:rgba(255,255,255,.6);border:1px solid rgba(255,255,255,.55);color:#374151;font-size:20px}.d-offer .x:hover{background:rgba(255,255,255,.85)}' +
+        '.d-offer select,.d-offer input[type=tel],.d-offer input[type=text],.d-offer .btn{border-radius:10px}.d-offer .row{gap:0}.d-offer .row select{width:86px;border-right:0;border-radius:10px 0 0 10px;background:var(--soft)}.d-offer .row input{border-radius:0 10px 10px 0;background:var(--soft)}' +
+        '.lab{display:none}.d-offer .lab{display:block;margin:14px 0 6px;font-size:11.5px;line-height:1.3;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}.d-offer .lab b{color:var(--bad);font-weight:400}.d-offer .lab+.name,.d-offer .lab+.row{margin-top:0}' +
+        // "perks": the logo, a welcome line and the benefits on the left, the form on the right.
+        '.d-perks .card{max-width:860px;display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);border-radius:14px}' +
+        '.d-perks .side{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:400px;padding:34px 30px 20px;text-align:center;color:#0b0f19;background:linear-gradient(180deg,#a7abb1 0%,#dce1e8 46%,#e9edf3 100%)}' +
+        '.d-perks .side .logo{margin:0;max-width:210px;max-height:118px}.d-perks .side .wm{font-size:30px}.d-perks .side h3{font-size:23px;line-height:1.36;font-weight:700}' +
+        '.perk{margin-top:auto;width:100%;display:flex;align-items:center;gap:10px;min-height:50px;padding:8px 12px;border-radius:8px;background:rgba(17,24,39,.13);font-size:16.5px;line-height:1.3;font-weight:600;color:#0b0f19}' +
+        '.perk i{flex:none;width:32px;height:32px;border-radius:50%;background:var(--brand);color:var(--onbrand);display:flex;align-items:center;justify-content:center;font-size:15px;font-style:normal;font-weight:700}.perk span{flex:1;min-width:0;padding-right:42px;overflow-wrap:anywhere}' +
+        '.dots{display:flex;gap:6px;justify-content:center}.dots i{width:7px;height:7px;border-radius:50%;border:1px solid rgba(17,24,39,.4)}.dots i.on{background:#fff;border-color:#fff}' +
+        '.d-perks .main{display:flex;flex-direction:column;justify-content:center;padding:40px 30px 20px}.d-perks .x{top:10px;right:10px;width:30px;height:30px;font-size:18px;background:#fff;color:#111827;box-shadow:0 1px 5px rgba(0,0,0,.28)}' +
+        '.d-perks select,.d-perks input[type=tel],.d-perks input[type=text],.d-perks .btn{border-radius:8px}.d-perks form{display:flex;flex-direction:column}.d-perks form>.check{order:3}.d-perks form>.foot{order:4}' +
+        // In both, the logo sits outside the form, so the form starts with a centred heading.
+        '.d-offer form>.mark,.d-offer form>.logo,.d-perks form>.mark,.d-perks form>.logo{display:none}.d-offer form>h2,.d-offer form>h2+p,.d-perks form>h2,.d-perks form>h2+p{text-align:center}.d-perks form>h2{font-size:24px;margin-bottom:8px}.d-offer .err:empty,.d-perks .err:empty{min-height:0;margin-top:0}' +
         '.x{position:absolute;top:10px;right:10px;z-index:2;width:36px;height:36px;padding:0;border:0;background:transparent;border-radius:50%;cursor:pointer;color:var(--mut);font-size:22px;line-height:1;font-family:inherit}.x:hover{background:var(--soft)}' +
         '.mark{width:44px;height:44px;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--mut);margin-bottom:14px}' +
         '.logo{display:block;max-width:170px;max-height:46px;width:auto;height:auto;object-fit:contain;margin-bottom:14px}' +
@@ -243,18 +289,22 @@
         '.row{display:flex;gap:8px;margin-top:18px}select,input[type=tel],input[type=text]{height:50px;border:1.5px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);font-size:16px;font-family:inherit;padding:0 12px;outline:none;min-width:0}' +
         'option{color:#111827;background:#fff}input::placeholder{color:var(--dim);opacity:1}' +
         'select{flex:none;width:92px;padding-right:4px}input[type=tel],input[type=text]{flex:1;width:100%}select:focus,input:focus{border-color:var(--link);box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 22%,transparent)}' +
+        '.name{margin-top:18px}.name~.row{margin-top:10px}' +
         '.code{letter-spacing:.5em;text-align:center;font-size:24px!important;font-weight:600;padding-left:.5em!important;margin-top:18px}' +
         '.check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:13px;line-height:1.45;color:var(--mut);cursor:pointer}.check input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--link)}' +
         '.btn{display:block;width:100%;height:50px;margin-top:16px;border:0;border-radius:12px;background:var(--a);color:var(--on);font-size:16px;font-weight:600;font-family:inherit;cursor:pointer}.btn[disabled]{opacity:.55;cursor:default}' +
         '.err{min-height:20px;margin-top:10px;font-size:13px;line-height:1.4;color:var(--bad)}' +
         '.links{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;margin-top:12px;font-size:14px;color:var(--dim)}.link{border:0;background:none;padding:6px 2px;font:inherit;color:var(--link);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}.link[disabled]{color:var(--dim);text-decoration:none;cursor:default;font-weight:400}' +
-        '.foot{margin-top:14px;text-align:center;font-size:11.5px;color:var(--dim)}.ok{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:28px;margin:6px auto 14px}.center{text-align:center}' +
+        '.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;margin-top:14px;font-size:11.5px;color:var(--dim)}.foot.two{justify-content:space-between}.foot a{color:inherit;text-decoration:none}.foot a:hover{text-decoration:underline}.foot b{font-weight:700;color:var(--mut)}.ok{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:28px;margin:6px auto 14px}.center{text-align:center}' +
         '.html{color:var(--ink);overflow-wrap:anywhere}.html img{max-width:100%;height:auto}.html a{color:var(--link)}.html h1,.html h3,.html h4{margin:0 0 6px;line-height:1.25;color:var(--ink)}.slot{display:block}.slot>form>h2:first-child{margin-top:16px}';
     // Added on top of POP_CSS on small screens: the popup becomes a sheet at the bottom.
-    var POP_CSS_PHONE = '.shade{align-items:flex-end;justify-content:center;padding:0}.card,.d-split .card,.d-corner .card{max-width:none;max-height:92vh;border-radius:22px 22px 0 0}.main{padding-bottom:max(18px,env(safe-area-inset-bottom))}' +
+    var POP_CSS_PHONE = '.shade{align-items:flex-end;justify-content:center;padding:0}.card,.d-split .card,.d-corner .card,.d-offer .card,.d-perks .card{max-width:none;max-height:92vh;border-radius:22px 22px 0 0}.main{padding-bottom:max(18px,env(safe-area-inset-bottom))}' +
         '.d-glass .card,.d-midnight .card{border-width:1px 0 0}' +
-        '.d-split .card{display:block}.d-split .side{min-height:0;height:128px;padding:16px 20px}.d-split .side ul{display:none}.d-split .side h3{font-size:19px}.d-split .x{background:rgba(255,255,255,.9);color:#111827}';
-    var POP_DESIGNS = ' classic glass midnight split corner ', POP_BACKDROPS = ' blur dim clear ';
+        '.d-split .card{display:block}.d-split .side{min-height:0;height:128px;padding:16px 20px}.d-split .side ul{display:none}.d-split .side h3{font-size:19px}.d-split .x{background:rgba(255,255,255,.9);color:#111827}' +
+        '.d-offer .card{padding:0 10px 10px;border-width:1px 0 0}.hero{padding:22px 44px 16px}.hero .logo{max-height:56px;margin-bottom:12px}.hero .wm{font-size:21px;margin-bottom:10px}.hero h3{font-size:23px}.hero p{font-size:15px;margin-top:6px}.d-offer .main{padding:18px 16px max(12px,env(safe-area-inset-bottom))}' +
+        '.d-perks .card{display:block}.d-perks .side{min-height:0;gap:10px;padding:18px 44px 14px}.d-perks .side .logo{max-height:50px}.d-perks .side .wm{font-size:21px}.d-perks .side h3{font-size:17px}.perk{margin-top:2px;min-height:40px;padding:5px 10px;font-size:14px}.perk i{width:26px;height:26px;font-size:13px}.perk span{padding-right:36px}' +
+        '.d-perks .main{display:block;padding:20px 20px max(16px,env(safe-area-inset-bottom))}';
+    var POP_DESIGNS = ' classic glass midnight split corner offer perks ', POP_BACKDROPS = ' blur dim clear ';
     // The merchant's own HTML is rebuilt from this allow-list; everything in POP_DROP is removed with its content.
     var POP_TAGS = ' div span p h1 h2 h3 h4 h5 h6 a img br hr ul ol li b strong i em u s small sup sub mark section header footer figure figcaption blockquote table thead tbody tr td th center ';
     var POP_DROP = ' script iframe frame object embed template noscript textarea select option button input form svg math link meta base title head audio video source canvas dialog ';
@@ -319,11 +369,17 @@
         return { el: out, slot: slot };
     }
     // The frame of the popup: backdrop, card, picture side (split) and the close button.
-    // c: { design, backdrop, accent, title, image, side_title, perks }
+    // c: { design, backdrop, accent, title, logo, brand_name, image, side_title, side_text, perks }
     function popShell(c) {
         var design = POP_DESIGNS.indexOf(' ' + c.design + ' ') !== -1 ? c.design : 'classic', backdrop = POP_BACKDROPS.indexOf(' ' + c.backdrop + ' ') !== -1 ? c.backdrop : 'blur';
         var mk = function (tag, cls) { var el = document.createElement(tag); if (cls) el.className = cls; return el; };
         var shade = mk('div', 'shade d-' + design + ' b-' + backdrop), card = mk('div', 'card'), main = mk('div', 'main'), x = mk('button', 'x'), side, pic, el, list, i;
+        // The logo, or the brand name in its place.
+        var brand = function (to) {
+            var logo = popSafeUrl(c.logo, false), b;
+            if (logo) { b = mk('img', 'logo'); b.alt = c.brand_name || ''; b.src = logo; to.appendChild(b); }
+            else if (c.brand_name) { b = mk('div', 'wm'); b.textContent = c.brand_name; to.appendChild(b); }
+        };
         shade.style.cssText = popVars(c.accent, design);
         card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', c.title || 'Log in');
         x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.textContent = '\u00d7';
@@ -334,9 +390,51 @@
             list = (c.perks || []).filter(function (p) { return !!p; }).slice(0, 3);
             if (list.length) { el = mk('ul'); for (i = 0; i < list.length; i++) el.appendChild(mk('li')).textContent = list[i]; side.appendChild(el); }
             card.appendChild(side);
+        } else if (design === 'offer') {
+            side = mk('div', 'hero'); brand(side);
+            if (c.side_title) { el = mk('h3'); el.textContent = c.side_title; side.appendChild(el); }
+            if (c.side_text) { el = mk('p'); el.textContent = c.side_text; side.appendChild(el); }
+            card.appendChild(side);
+        } else if (design === 'perks') {
+            side = mk('div', 'side'); brand(side);
+            if (c.side_title) { el = mk('h3'); el.textContent = c.side_title; side.appendChild(el); }
+            list = (c.perks || []).filter(function (p) { return !!p; }).slice(0, 3);
+            if (list.length) popPerks(side, list, shade);
+            card.appendChild(side);
         }
         card.appendChild(main); card.appendChild(x); shade.appendChild(card);
         return { shade: shade, card: card, main: main, x: x, design: design };
+    }
+    // The benefits of "perks": one line at a time, changing every few seconds, with a dot for each.
+    function popPerks(side, list, shade) {
+        var pill = document.createElement('div'), tick = document.createElement('i'), text = document.createElement('span'), dots = null, n = 0, i, timer;
+        pill.className = 'perk'; tick.textContent = '\u2713'; text.textContent = list[0];
+        pill.appendChild(tick); pill.appendChild(text); side.appendChild(pill);
+        if (list.length < 2) return;
+        dots = document.createElement('div'); dots.className = 'dots';
+        for (i = 0; i < list.length; i++) dots.appendChild(document.createElement('i')).className = i ? '' : 'on';
+        side.appendChild(dots);
+        timer = setInterval(function () {
+            if (!shade.isConnected) { clearInterval(timer); return; }   // the popup was closed
+            n = (n + 1) % list.length;
+            text.textContent = list[n];
+            for (i = 0; i < dots.children.length; i++) dots.children[i].className = i === n ? 'on' : '';
+        }, 2600);
+    }
+    // The line under the form: "Secured by Retner", and the store's terms and privacy pages when asked for.
+    function popFoot(c) {
+        var f = document.createElement('div'), s, a;
+        f.className = 'foot' + (c && c.policies ? ' two' : '');
+        if (c && c.policies) {
+            s = document.createElement('span');
+            a = document.createElement('a'); a.href = '/policies/terms-of-service'; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'T&C'; s.appendChild(a);
+            s.appendChild(document.createTextNode(' | '));
+            a = document.createElement('a'); a.href = '/policies/privacy-policy'; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Privacy'; s.appendChild(a);
+            f.appendChild(s);
+        }
+        s = document.createElement('span'); s.appendChild(document.createTextNode('Secured by ')); s.appendChild(document.createElement('b')).textContent = 'Retner';
+        f.appendChild(s);
+        return f;
     }
     // Logo (or the icon), heading and one line of text.
     function popHead(c, icon, title, text) {
@@ -359,7 +457,7 @@
         modal = null;
     }
 
-    function openLogin() {
+    function openLogin(how) {
         if (!cfg || !cfg.enabled) return false;
         if (modal) return true;
         var host = document.createElement('div');
@@ -374,10 +472,13 @@
         root.appendChild(shell.shade);
         modal = { host: host, root: root, body: body, step: 'phone', timer: null, returnTo: document.activeElement,
             onKey: function (e) { if (e.key === 'Escape') closeLogin(); } };
+        autoDone = true;   // once the shopper has seen the popup on this page, it does not open again by itself
         document.addEventListener('keydown', modal.onKey, true);
         document.body.appendChild(host);
-        track('popup_shown', { popup: 'login' });
-        phoneStep({});
+        var back = cfg.welcome && known();
+        track('popup_shown', { popup: 'login', auto: how === 'auto', welcome: !!back });
+        if (back) welcomeStep(back);
+        else { count('view'); phoneStep({}); }
         return true;
     }
 
@@ -389,7 +490,40 @@
         own.slot.appendChild(form);
         setBody([own.el]);
     }
-    function brandFoot() { return h('div', { class: 'foot', text: 'Secured by Retner' }); }
+    function brandFoot() { return popFoot(cfg); }
+    function label(text, must) { return h('div', { class: 'lab' }, must ? [text + ' ', h('b', { text: '*' })] : text); }
+    function sendError(r) { return r.data.error || 'We could not send the code. Please try again.'; }
+
+    // A shopper who logged in on this device before: one tap sends the code to the same number.
+    // If they are still logged in (the greeting that opens by itself), the tap just lets them carry on.
+    function welcomeStep(k) {
+        if (!modal) return;
+        modal.step = 'welcome';
+        var s = session(), w = cfg.welcome || {}, who = (s && s.n) || k.n || w.guest || '', name = who ? ', ' + who : '';   // "Welcome back, Asha" or "Welcome back, valued customer"
+        if (!s) count('wb_view');
+        var err = h('div', { class: 'err', role: 'alert' });
+        var btn = h('button', { class: 'btn', type: 'submit', text: 'Continue as ' + masked(k) });
+        var data = { country: k.c, digits: k.d, phone: k.cc + k.d, consent: false, back: true };
+        var other = h('button', { class: 'link', type: 'button', text: 'Use another number', onclick: function () {
+            forget();
+            if (s) { clearSession(); api('logout', { token: s.t }); }
+            count('view'); phoneStep({});
+        } });
+        paint(h('form', { novalidate: true, onsubmit: function (e) {
+            e.preventDefault();
+            if (s) { closeLogin('done'); return; }
+            btn.disabled = true; btn.textContent = 'Sending code\u2026'; err.textContent = '';
+            api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
+                if (!modal) return;
+                if (r.data.success) { track('popup_submitted', { popup: 'login', step: 'welcome', via: r.data.via }); codeStep(data, r.data); return; }
+                btn.disabled = false; btn.textContent = 'Continue as ' + masked(k); err.textContent = sendError(r);
+            });
+        } }, [
+            cfg.html ? null : popHead(cfg, iconSvg(26), (w.title || 'Welcome back') + name, s ? 'You are logged in with this number.' : 'Log in again with the number you used last time.'),
+            cfg.html ? h('h2', { text: (w.title || 'Welcome back') + name }) : null,
+            err, btn, h('div', { class: 'links' }, other), brandFoot()]));
+        setTimeout(function () { try { btn.focus(); } catch (e) {} }, 60);
+    }
 
     function phoneStep(keep) {
         if (!modal) return;
@@ -397,27 +531,32 @@
         var def = keep.country || cfg.country || 'IN';
         var select = h('select', { 'aria-label': 'Country code' }, COUNTRIES.map(function (c) { return h('option', { value: c[0], selected: c[0] === def, text: c[1] + ' ' + c[0] }); }));
         var input = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: 'Mobile number', 'aria-label': 'Mobile number', maxlength: '15', value: keep.digits || '' });
+        var name = cfg.ask_name ? h('input', { class: 'name', type: 'text', autocomplete: 'name', placeholder: 'Your name', 'aria-label': 'Your name', maxlength: '80', value: keep.name || '' }) : null;
+        var go = cfg.button || 'Continue';
         var consent = cfg.consent ? h('input', { type: 'checkbox', checked: keep.consent !== undefined ? keep.consent : !!cfg.consent.checked }) : null;
         var err = h('div', { class: 'err', role: 'alert' });
-        var btn = h('button', { class: 'btn', type: 'submit', text: 'Continue' });
+        var btn = h('button', { class: 'btn', type: 'submit', text: go });
         var form = h('form', { novalidate: true, onsubmit: function (e) {
             e.preventDefault();
+            if (name && name.value.trim().length < 2) { err.textContent = 'Enter your name.'; name.focus(); return; }
             var digits = input.value.replace(/\D/g, '').replace(/^0+/, ''), c = COUNTRIES.filter(function (x) { return x[0] === select.value; })[0] || COUNTRIES[0];
             if (c[0] === 'IN' ? !/^[6-9]\d{9}$/.test(digits) : digits.length < 6 || digits.length > 14) { err.textContent = 'Enter a valid mobile number.'; input.focus(); return; }
-            var data = { country: c[0], digits: digits, phone: c[1] + digits, consent: consent ? consent.checked : false };
+            var data = { country: c[0], digits: digits, phone: c[1] + digits, consent: consent ? consent.checked : false, name: name ? name.value.trim() : '' };
             btn.disabled = true; btn.textContent = 'Sending code\u2026'; err.textContent = '';
             api('otp/send', { phone: data.phone, country: data.country }).then(function (r) {
                 if (!modal) return;
                 if (r.data.success) { track('popup_submitted', { popup: 'login', step: 'phone', via: r.data.via }); codeStep(data, r.data); return; }
-                btn.disabled = false; btn.textContent = 'Continue'; err.textContent = r.data.error || 'We could not send the code. Please try again.';
+                btn.disabled = false; btn.textContent = go; err.textContent = sendError(r);
             });
         } }, [
             cfg.html ? null : popHead(cfg, iconSvg(26), cfg.title || 'Log in or sign up', cfg.subtitle || ''),
+            name ? label('Name', true) : null, name,
+            label('Phone', true),
             h('div', { class: 'row' }, [select, input]),
             consent ? h('label', { class: 'check' }, [consent, h('span', { text: cfg.consent.text })]) : null,
             err, btn, brandFoot()]);
         paint(form);
-        setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
+        setTimeout(function () { try { (name && !name.value ? name : input).focus(); } catch (e) {} }, 60);
     }
 
     function codeStep(data, sent) {
@@ -455,7 +594,7 @@
             if (busy) return;
             if (code.length !== 6) { err.textContent = 'Enter the 6-digit code.'; return; }
             busy = true; btn.disabled = true; btn.textContent = 'Checking\u2026'; err.textContent = '';
-            api('otp/verify', { phone: data.phone, country: data.country, code: code, consent: data.consent, vid: visitorId(), page: location.pathname }).then(function (r) {
+            api('otp/verify', { phone: data.phone, country: data.country, code: code, consent: data.consent, name: data.name || undefined, back: data.back === true, vid: visitorId(), page: location.pathname }).then(function (r) {
                 if (!modal) return;
                 busy = false;
                 if (r.data.success && r.data.token) { loggedIn(r.data, data); return; }
@@ -475,7 +614,9 @@
 
     function loggedIn(res, data) {
         setSession(res.token, res.expires_at, res.profile);
-        track('popup_submitted', { popup: 'login', step: 'code', consent: !!data.consent, new_customer: !!res.new_customer });
+        remember(data, res.profile);
+        mark('return', today()); mark('greet', today());   // logging in today is not "coming back" today
+        track('popup_submitted', { popup: 'login', step: 'code', consent: !!data.consent, new_customer: !!res.new_customer, back: !!data.back });
         try { document.dispatchEvent(new CustomEvent('retner:login', { detail: { new_customer: !!res.new_customer } })); } catch (e) {}
         var name = res.profile && res.profile.first_name;
         setBody([h('div', { class: 'center' }, [h('div', { class: 'ok', text: '\u2713' }), h('h2', { text: name ? 'Welcome back, ' + name : 'You are logged in' }),
@@ -578,7 +719,7 @@
                 if (!first.input.value.trim()) { err.textContent = 'Enter your first name.'; return; }
                 call('name', { first_name: first.input.value.trim(), last_name: last.input.value.trim() }, btn, err, 'Saving\u2026').then(function (d) {
                     if (!d) return;
-                    var s = session(); if (s) { s.n = d.profile.first_name; write(TOKEN_KEY, s); }
+                    var s = session(); if (s) { s.n = d.profile.first_name; write(TOKEN_KEY, s); } rememberName(d.profile.first_name);
                     close(); toast('Name saved'); loadAccount();
                 });
             } }, [h('div', { class: 'two' }, [first.el, last.el]), err, h('div', { class: 'dact' }, btn)]));
@@ -807,6 +948,41 @@
         loadAccount();
     }
 
+    // ------------------------------------------------------------ opening by itself
+    // Other Retner popups (push permission, lead popup) come first: the login waits for them to go.
+    function otherPopupOpen() {
+        var list = document.querySelectorAll('#retnerPushPopup, #retnerLeadPopup'), i;
+        for (i = 0; i < list.length; i++) if (shown(list[i])) return true;
+        return false;
+    }
+    var autoTimer = null, autoDone = false;
+    // A visit ends after 30 minutes without a page; its start time names it.
+    function visit() {
+        var v = seen(), now = Date.now(), start = v.vs && now - (v.vp || 0) < 1800000 ? v.vs : now;
+        v.vs = start; v.vp = now; write(SEEN_KEY, v);
+        return start;
+    }
+    function autoOpen() {
+        if (autoDone || autoTimer || !cfg || !cfg.enabled || modal || accountEl()) return;
+        var k = cfg.welcome ? known() : null, s = session(), now = visit(), v = seen(), wait, key, tries = 0;
+        // "Welcome back": on every visit while the login has ended, once a day as a greeting while it is still on.
+        if (k) { if (s ? v.greet === today() : v.gv === now) return; wait = 1500; key = 'greet'; }
+        else if (cfg.auto && !s) { if (v.auto && Date.now() - v.auto < (cfg.auto.days || 1) * 86400000) return; wait = (cfg.auto.delay || 0) * 1000; key = 'auto'; }
+        else return;
+        var attempt = function () {
+            autoTimer = null;
+            if (autoDone || !cfg || !cfg.enabled || modal || accountEl()) return;
+            if (key === 'auto' && session()) return;
+            if (otherPopupOpen() || document.hidden) { if (++tries < 20) autoTimer = setTimeout(attempt, 3000); return; }
+            autoDone = true;
+            if (key === 'greet') { mark('greet', today()); mark('gv', now); } else mark('auto', Date.now());
+            openLogin('auto');
+        };
+        autoTimer = setTimeout(attempt, Math.max(600, wait));
+    }
+    // A shopper who logged in here before opened the store again on a later day.
+    function cameBack() { if (cfg && cfg.enabled && (session() || known())) count('return'); }
+
     // ------------------------------------------------------------ start
     function configure(pass) {
         var next = pass && pass.enabled ? pass : null;
@@ -815,6 +991,7 @@
         if (cfg && cfg.replace_icon) { swapIcons(); watch(); } else { unwatch(); restoreIcons(); }
         if (!cfg && modal) closeLogin('done');
         if (accountEl()) renderAccount();
+        if (cfg) { cameBack(); autoOpen(); }
     }
 
     window.RetnerPass = {
@@ -828,7 +1005,7 @@
     function start() {
         var fresh = window.__retnerConfig, cached = read(CFG_KEY), settled = !!fresh;
         if (fresh) configure(fresh.pass);
-        else if (cached && cached.enabled) { cfg = cached; if (cfg.replace_icon) { swapIcons(); watch(); } if (accountEl()) renderAccount(); }
+        else if (cached && cached.enabled) { cfg = cached; if (cfg.replace_icon) { swapIcons(); watch(); } if (accountEl()) renderAccount(); }   // nothing opens by itself from a remembered setting
         window.addEventListener('retner:config', function (e) { settled = true; configure(e.detail && e.detail.pass); });
         // The account page must not wait for the popup script: ask for the settings ourselves if nothing arrives.
         setTimeout(function () {
