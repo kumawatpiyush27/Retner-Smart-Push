@@ -50,7 +50,7 @@ async function sessionOf(shop, token) {
   if (!TOKEN_RE.test(token)) return { fail: { body: { success: false, error: "Please log in again.", code: "session" }, status: 401 } };
   const s = await backendFetch(shop, "/my-store/pass/session", { method: "POST", body: { token } });
   const fail = relayed(s, "Please log in again.");
-  return fail ? { fail } : { profile: s.data.profile, customerId: s.data.session.customer_id || null };
+  return fail ? { fail } : { profile: s.data.profile, customerId: s.data.session.customer_id || null, phone: s.data.session.phone || s.data.profile.phone || null, orderIds: s.data.session.order_ids || [] };
 }
 
 const handlers = {
@@ -112,11 +112,12 @@ const handlers = {
       customerId = linked && linked.customer ? linked.customer.id : null;
     }
     const verifiedEmail = s.profile.email_verified ? s.profile.email : null;
-    let acc = await accountData(shop, customerId, { verifiedEmail });
+    const mine = { verifiedEmail, phone: s.phone, orderIds: s.orderIds };
+    let acc = await accountData(shop, customerId, mine);
     if (acc.gone) {
       // The customer was deleted or merged in Shopify: find them again by phone.
       const linked = await linkShopifyCustomer(shop, token, s.profile, false).catch(() => null);
-      acc = await accountData(shop, linked && linked.customer ? linked.customer.id : null, { verifiedEmail });
+      acc = await accountData(shop, linked && linked.customer ? linked.customer.id : null, mine);
     }
     const c = acc.customer || {};
     const profile = {

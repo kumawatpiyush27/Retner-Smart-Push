@@ -23,7 +23,7 @@
     "migrate:expiring-tokens": "node scripts/migrate-expiring-tokens.mjs",
     "build:embed": "node scripts/build-embed.mjs",
     "build:guide": "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=public/docs/retner-hydrogen-guide.pdf docs/hydrogen-guide.html",
-    "test": "node --import ./test/register-hooks.mjs --test test/headless.test.mjs test/visitor-events.test.mjs test/order-webhooks.test.mjs test/data-layer.test.mjs",
+    "test": "node --import ./test/register-hooks.mjs --test test/headless.test.mjs test/visitor-events.test.mjs test/order-webhooks.test.mjs test/data-layer.test.mjs test/pass-orders.test.mjs",
     "test:mongo": "DB_BACKEND=mongo node --import ./test/register-hooks.mjs test/mongo-db.test.mjs",
     "test:embed": "node test/smoke-embed.mjs"
   },

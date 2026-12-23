@@ -10,6 +10,7 @@
 // works; the account page just has no addresses and orders.
 import { unauthenticated } from "./shopify.server";
 import { backendFetch } from "./backend.server";
+import { cleanOrderIds, ownsOrder } from "./pass-orders";
 
 export const CUSTOMER_SCOPES = ["read_customers", "write_customers"];
 export const ORDER_SCOPES = ["read_orders"];
@@ -161,10 +162,24 @@ async function ordersOf(admin, customerId) {
   return { orders: (r.data.customer?.orders?.nodes || []).map(orderOut) };
 }
 
+// Orders the backend tied to this shopper from the store's order webhooks. They can sit on another Shopify
+// customer (known by email, the phone only on the address), so each one is checked here: it is listed only
+// when it carries the phone or the email the shopper has proven. An order Shopify no longer gives (older
+// than its 60-day window without read_all_orders) simply comes back empty.
+async function ordersByIds(admin, ids, proven) {
+  if (!ids.length) return { orders: [] };
+  const r = await run(admin, `#graphql
+    query RetnerPassOrdersById($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { ${ORDER} phone email shippingAddress { phone } billingAddress { phone } } } }`,
+    { ids: ids.map((id) => `gid://shopify/Order/${id}`) });
+  if (r.error) return { error: r.error, denied: r.denied };
+  return { orders: (r.data.nodes || []).filter((o) => o && o.id && ownsOrder(o, proven)).map(orderOut) };
+}
+
 // Everything the account page shows from Shopify.
 // `verifiedEmail`: an email the shopper proved with a code. Orders placed with
 // that email as another Shopify customer (guest checkouts) are listed too.
-export async function accountData(shop, customerId, { verifiedEmail } = {}) {
+// `phone` (proven by the login code) and `orderIds` (from the backend): see ordersByIds.
+export async function accountData(shop, customerId, { verifiedEmail, phone, orderIds } = {}) {
   const ctx = await adminOf(shop);
   const access = { customers: !!(ctx && ctx.customers), orders: !!(ctx && ctx.orders) };
   if (!ctx || !customerId || !access.customers) return { access, customer: null, addresses: [], orders: [] };
@@ -196,6 +211,9 @@ export async function accountData(shop, customerId, { verifiedEmail } = {}) {
     }
     const seen = new Set();
     for (const l of lists) for (const o of l.orders || []) if (!seen.has(o.id)) { seen.add(o.id); orders.push(o); }
+    const extra = await ordersByIds(ctx.admin, cleanOrderIds(orderIds).filter((id) => !seen.has(id)), { phone, email });
+    if (extra.error && !extra.denied) console.error("Pass orders by id error:", extra.error);
+    for (const o of extra.orders || []) if (!seen.has(o.id)) { seen.add(o.id); orders.push(o); }
     orders.sort((a, b) => new Date(b.at) - new Date(a.at));
     orders = orders.slice(0, 10);
   }
