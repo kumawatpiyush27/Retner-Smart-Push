@@ -102,10 +102,15 @@
     }
 
     // ------------------------------------------------------------ sending
+    var recent = [];                      // this page's events, for a script that loads later
     function track(type, props) {
         if (consent === false || dropped) return;
         queue.push({ id: uuid(), type: type, ts: Date.now(), url: location.href.slice(0, 500), props: props || {} });
         if (queue.length > 100) queue.shift();
+        // The same event for scripts on this page (retner-smart.js picks its popup from it). Nothing leaves the browser here.
+        recent.push({ type: type, props: props || {} });
+        if (recent.length > 40) recent.shift();
+        try { document.dispatchEvent(new CustomEvent('retner:event', { detail: { type: type, props: props || {} } })); } catch (e) {}
         if (consent) schedule();
     }
     function schedule() {
@@ -255,6 +260,7 @@
                     var after = now[k] ? now[k].q : 0, l = prev.lines[k];
                     if (after < l.q) track('removed_from_cart', Object.assign({ product_id: str(l.product_id, 40), variant_id: str(k, 40), title: str(l.title), quantity: l.q - after }, cartProps(cart)));
                 });
+                if (Object.keys(prev.lines).length && !cart.item_count) { try { signal('cart_emptied'); } catch (e) {} }
             } else if (prev && cart.item_count > 0) {
                 // New cart (the old one was checked out or expired): everything in it was just added.
                 Object.keys(now).forEach(function (k) {
@@ -330,6 +336,7 @@
             if (now - lastCheckout < 10000) return;
             lastCheckout = now;
             track('checkout_started', Object.assign({ via: 'storefront' }, lastCart ? lastCart.props : {}));
+            try { sessionStorage.setItem(CO_KEY, String(Date.now())); } catch (e) {}
             flush(true);
         }, true);
     }
@@ -481,6 +488,8 @@
     //                  scroll depth and the time spent in parts of a product page
     //                  (reviews, description, delivery, returns, size, …)
     //   signal         single moments: { kind: 'size_chart_opened' | 'pincode_checked' | … }
+    //                  including the moments people leave on: went_idle, scrolled_up_fast, coupon_failed,
+    //                  pincode_unserviceable, dead_click, slow_page, cart_emptied, checkout_returned
     // Only what was done is sent, never what was typed (no pincode, no coupon code).
     var PV = uuid().slice(0, 8);          // this page view
     var ACTIVE_GAP = 30000;               // no input for this long = not reading any more
@@ -517,6 +526,7 @@
     var CHAT_SEL = '[class*="chat" i], [id*="chat" i], [class*="whatsapp" i], [id*="whatsapp" i], [id*="wa-widget" i], [class*="wati" i], [class*="tidio" i], [id*="gorgias" i], [class*="intercom" i], [id*="tawk" i], [id*="crisp" i], [class*="zendesk" i]';
     var GALLERY_SEL = 'media-gallery, [class*="product__media" i], [class*="product-media" i], [class*="product-gallery" i], [class*="product__gallery" i], [class*="product-single__photo" i], [class*="thumbnail" i]';
     var ATC_SEL = 'form[action*="/cart/add"] [type="submit"], button[name="add"]';
+    var CO_KEY = '_rtnr_co';              // when this browser last went to checkout (this tab)
     var OWN_SEL = '[id^="retner" i], [class*="retner" i], [id^="rtnr" i], [class*="rtnr" i], [id^="rsp-" i], [class*="rsp-" i]';
 
     function topicOf(text) {
@@ -580,7 +590,11 @@
     function tick() {
         if (document.visibilityState !== 'visible') return;
         eng.total += 1000;
-        if (Date.now() - eng.lastInput > ACTIVE_GAP) return;
+        if (Date.now() - eng.lastInput > ACTIVE_GAP) {
+            // Page open and in front, but nothing touched for 30 seconds: they are stuck or about to go.
+            if (eng.active >= 5000 && (page.type === 'product' || page.type === 'cart')) signal('went_idle');
+            return;
+        }
         eng.active += 1000;
         var doc = document.documentElement, full = Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0) || 1;
         var depth = Math.min(100, Math.round(((window.pageYOffset || doc.scrollTop || 0) + (window.innerHeight || 0)) / full * 100));
@@ -649,6 +663,7 @@
         if (clicks.length === 4 && now - clicks[0].t < 1500 && !inside(t, 'input, select, textarea, [class*="quantity" i], [class*="qty" i], [class*="slider" i], [class*="carousel" i], [class*="swiper" i], [class*="slick" i], [class*="pagination" i], ' + GALLERY_SEL) &&
             clicks.every(function (c) { return Math.abs(c.x - clicks[0].x) < 30 && Math.abs(c.y - clicks[0].y) < 30; })) signal('rage_click');
 
+        watchDeadClick(t);
         var a = t.closest('a[href]');
         if (a) {
             var href = String(a.getAttribute('href') || '');
@@ -686,12 +701,54 @@
         var el = e.target;
         if (!el || !el.tagName || inside(el, OWN_SEL)) return;
         var n = nameOf(el), tag = el.tagName, val = String(el.value || '');
-        if (tag === 'INPUT' && /(pin ?code|pincode|zip|postal)/.test(n) && val.replace(/\D/g, '').length >= 5) return signal('pincode_checked');
-        if (tag === 'INPUT' && /(coupon|discount|promo|voucher)/.test(n) && val.trim().length >= 3) return signal('coupon_tried');
+        if (tag === 'INPUT' && /(pin ?code|pincode|zip|postal)/.test(n) && val.replace(/\D/g, '').length >= 5) { signal('pincode_checked'); return watchAnswer(el, PIN_BAD, 'pincode_unserviceable'); }
+        if (tag === 'INPUT' && /(coupon|discount|promo|voucher)/.test(n) && val.trim().length >= 3) { signal('coupon_tried'); return watchAnswer(el, COUPON_BAD, 'coupon_failed'); }
         if (/(gift[-_ ]?(wrap|note|message)|is[-_ ]?gift)/.test(n) && (el.checked || val.trim().length > 0)) return signal('gift_option_used');
         if (/quantity|qty/.test(n) && Number(val) >= 4) return signal('quantity_raised', { quantity: Math.min(999, Math.round(Number(val))) });
         if (page.type === 'product' && (tag === 'SELECT' || (tag === 'INPUT' && el.type === 'radio')) &&
             inside(el, 'form[action*="/cart/add"], variant-selects, variant-radios, variant-picker, [class*="variant" i], [class*="swatch" i], [class*="product-option" i], [class*="product-form" i]')) variantChanged(el);
+    }
+    // What the store answered next to the field (never what was typed): "not serviceable", "invalid code".
+    var PIN_BAD = /(not (available|serviceable|deliverable)|do(es)? ?n.t deliver|do(es)? not deliver|can ?not deliver|can.t deliver|no delivery|unserviceable|out of (our )?delivery)/;
+    var COUPON_BAD = /(invalid|not valid|expired|does ?n.t exist|does not exist|not applicable|enter a valid|unable to find|no such|isn.t valid)/;
+    function watchAnswer(el, re, kind) {
+        var box = null;
+        try { box = el.closest('form') || (el.parentNode && el.parentNode.parentNode) || el.parentNode; } catch (e) { box = null; }
+        if (!box) return;
+        var look = function () {
+            var t = '';
+            try { t = String(box.innerText || '').slice(0, 600).toLowerCase(); } catch (e) {}
+            if (re.test(t)) signal(kind);
+        };
+        setTimeout(look, 1500); setTimeout(look, 4000);
+    }
+    // A click on something that looks clickable (pointer cursor) and nothing on the page changed.
+    var deadClicks = 0;
+    function watchDeadClick(t) {
+        if (deadClicks >= 2 || typeof MutationObserver === 'undefined' || !document.body) return;
+        if (inside(t, 'a[href], button, input, select, textarea, label, summary, video, [role="button"], [role="tab"], [role="link"], [onclick], [tabindex]')) return;
+        var cur = '';
+        try { cur = window.getComputedStyle(t).cursor; } catch (e) {}
+        if (cur !== 'pointer') return;
+        var changed = false, y = window.pageYOffset, href = location.href;
+        var mo = new MutationObserver(function () { changed = true; });
+        try { mo.observe(document.body, { childList: true, subtree: true, attributes: true }); } catch (e) { return; }
+        setTimeout(function () {
+            mo.disconnect();
+            if (changed || href !== location.href || Math.abs(window.pageYOffset - y) > 4) return;
+            if (++deadClicks === 2) signal('dead_click');
+        }, 700);
+    }
+    // A phone has no pointer leaving the window. The nearest thing: a quick flick back to the top
+    // (to reach the address bar or the back arrow) after reading down the page.
+    var isTouch = false;
+    try { isTouch = 'ontouchstart' in window || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) {}
+    var sc = { y: 0, t: 0, max: 0 };
+    function onScrollUp() {
+        var y = window.pageYOffset || 0, now = Date.now();
+        if (y > sc.max) sc.max = y;
+        if (now - sc.t > 500) { sc.y = y; sc.t = now; return; }
+        if (sc.max >= 800 && sc.y - y >= 500 && now - eng.started > 5000) signal('scrolled_up_fast', { after_ms: eng.active });
     }
     function onCopy() {
         var s = '';
@@ -727,6 +784,26 @@
             signal('exit_intent', { after_ms: eng.active });
         });
         document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { eng.returns++; eng.lastInput = Date.now(); } });
+        if (isTouch) window.addEventListener('scroll', onScrollUp, { passive: true });
+        // Went to checkout in this tab and is back on the store without an order.
+        var backFromCheckout = function () {
+            var at = 0;
+            try { at = Number(sessionStorage.getItem(CO_KEY)) || 0; } catch (e) {}
+            if (!at || Date.now() - at > 30 * 60000 || Date.now() - at < 3000 || /\/(checkouts?|thank[-_]?you|orders)\//.test(location.pathname)) return;
+            try { sessionStorage.removeItem(CO_KEY); } catch (e) {}
+            signal('checkout_returned');
+        };
+        backFromCheckout();
+        window.addEventListener('pageshow', function (e) { if (e && e.persisted) backFromCheckout(); });
+        // The page took long to become usable.
+        var slow = function () {
+            try {
+                var nav = performance.getEntriesByType('navigation')[0];
+                var ms = nav ? Math.round(nav.domInteractive || 0) : 0;
+                if (ms >= 6000) signal('slow_page', { seconds: Math.min(120, Math.round(ms / 1000)) });
+            } catch (e) {}
+        };
+        if (document.readyState === 'complete') setTimeout(slow, 0); else window.addEventListener('load', function () { setTimeout(slow, 0); });
         setInterval(tick, 1000);
         // Review widgets and accordions are often drawn after the page loads.
         setTimeout(function () { findSections(); checkStock(); }, 1500);
@@ -758,6 +835,10 @@
     window.RetnerEvents = {
         // The visitor id, or null before consent. Sent with leads, logins and push subscriptions.
         vid: function () { return consent ? vid(true) : null; },
+        // The cart as last read: { cart_value, currency, item_count } or null.
+        cart: function () { return lastCart ? lastCart.props : null; },
+        // This page's events so far: [{ type, props }].
+        recent: function () { return recent.slice(); },
         // Events from the theme or our popups: RetnerEvents.track('popup_shown', {...}).
         // A name outside the standard set is sent as "custom_<name>".
         track: function (type, props) { track(eventName(type), props && typeof props === 'object' ? props : {}); },

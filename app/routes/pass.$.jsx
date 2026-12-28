@@ -7,7 +7,7 @@ import { json } from "@remix-run/node";
 import { verifyStorefront, cors, preflight } from "../headless.server";
 import { backendFetch } from "../backend.server";
 import {
-  accountData, deleteAddress, findOrCreateCustomer, markSmsConsent, saveAddress, setDefaultAddress, updateCustomer,
+  accountData, deleteAddress, findOrCreateCustomer, markSmsConsent, moreOrders, saveAddress, setDefaultAddress, updateCustomer,
 } from "../pass-shopify.server";
 
 export const loader = async () => json({ status: "Active", method: "POST required" });
@@ -23,6 +23,11 @@ function clientIp(request) {
   return clean(h.get("x-shopify-client-ip") || (h.get("x-forwarded-for") || "").split(",")[0], 64);
 }
 const within = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+
+// Shopify's app proxy does not hand a 5xx answer to the storefront: it puts its own error page in its place, so
+// the shopper would read "Something went wrong" where our answer said why ("Email codes cannot be sent right
+// now"). The message is in the body and `success` is false, so those go out as 409.
+const proxyStatus = (status) => (status >= 500 ? 409 : status || 200);
 
 // Passes the backend's answer on (its messages are written for the shopper).
 function relayed(r, fallback) {
@@ -50,7 +55,7 @@ async function sessionOf(shop, token) {
   if (!TOKEN_RE.test(token)) return { fail: { body: { success: false, error: "Please log in again.", code: "session" }, status: 401 } };
   const s = await backendFetch(shop, "/my-store/pass/session", { method: "POST", body: { token } });
   const fail = relayed(s, "Please log in again.");
-  return fail ? { fail } : { profile: s.data.profile, customerId: s.data.session.customer_id || null, phone: s.data.session.phone || s.data.profile.phone || null, orderIds: s.data.session.order_ids || [] };
+  return fail ? { fail } : { profile: s.data.profile, customerId: s.data.session.customer_id || null, phone: s.data.session.phone || s.data.profile.phone || null, orderIds: s.data.session.order_ids || [], expiresAt: s.data.session.expires_at || null };
 }
 
 const handlers = {
@@ -102,6 +107,14 @@ const handlers = {
     return relayed(r, "We could not log you in. Please try again.") || { body: { success: true, quick: true, first_name: clean(r.data.first_name || "", 80) } };
   },
 
+  // "Welcome back" after a log out on the same device: is the login this browser kept still good? Nothing new is
+  // created; a login that has ended or was revoked answers 401 and the popup sends a code as usual.
+  resume: async ({ shop, data }) => {
+    const s = await sessionOf(shop, clean(data.token, 60));
+    if (s.fail) return s.fail;
+    return { body: { success: true, first_name: clean(s.profile.first_name || "", 80), expires_at: s.expiresAt } };
+  },
+
   me: async ({ shop, data }) => {
     const token = clean(data.token, 60);
     const s = await sessionOf(shop, token);
@@ -125,7 +138,17 @@ const handlers = {
       phone: s.profile.phone, email: s.profile.email || c.email || "", email_verified: !!s.profile.email_verified,
     };
     profile.name = [profile.first_name, profile.last_name].filter(Boolean).join(" ");
-    return { body: { success: true, profile, access: acc.access, addresses: acc.addresses, orders: acc.orders, shopify_error: !!acc.error } };
+    return { body: { success: true, profile, access: acc.access, addresses: acc.addresses, found_addresses: acc.foundAddresses || [], orders: acc.orders, more_order_ids: acc.moreOrderIds || [], shopify_error: !!acc.error } };
+  },
+
+  // "Show more orders": the next ids of the list `me` gave. Each order is checked against the session again.
+  orders: async ({ shop, data }) => {
+    const s = await sessionOf(shop, clean(data.token, 60));
+    if (s.fail) return s.fail;
+    if (!s.customerId) return { body: { success: false, error: "Orders are not available right now." }, status: 409 };
+    const verifiedEmail = s.profile.email_verified ? s.profile.email : null;
+    const r = await moreOrders(shop, s.customerId, { verifiedEmail, phone: s.phone }, Array.isArray(data.ids) ? data.ids.slice(0, 20) : []);
+    return r.ok ? { body: { success: true, orders: r.orders } } : { body: { success: false, error: "We could not load more orders. Please try again." }, status: 409 };
   },
 
   name: async ({ shop, data }) => {
@@ -206,9 +229,9 @@ export const action = async ({ request, params }) => {
   if (!data || typeof data !== "object") data = {};
   try {
     const out = await handler({ shop: proxy.shop, data, request });
-    return cors(proxy, json(out.body, { status: out.status || 200, headers: { "Cache-Control": "no-store" } }));
+    return cors(proxy, json(out.body, { status: proxyStatus(out.status), headers: { "Cache-Control": "no-store" } }));
   } catch (e) {
     console.error("Pass route error:", e.message);
-    return cors(proxy, json({ success: false, error: "Something went wrong. Please try again." }, { status: 500, headers: { "Cache-Control": "no-store" } }));
+    return cors(proxy, json({ success: false, error: "Something went wrong. Please try again." }, { status: proxyStatus(500), headers: { "Cache-Control": "no-store" } }));
   }
 };

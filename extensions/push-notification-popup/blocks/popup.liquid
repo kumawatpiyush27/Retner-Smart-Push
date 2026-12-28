@@ -287,6 +287,13 @@
   (function () {
     // The store's own name and logo from Shopify (Settings > Brand): the login popup uses them when the merchant set none.
     window.__retnerShop = { name: {{ shop.name | json }}, logo: {% if shop.brand.logo %}{{ shop.brand.logo | image_url: width: 400 | json }}{% elsif shop.brand.square_logo %}{{ shop.brand.square_logo | image_url: width: 240 | json }}{% else %}""{% endif %} };
+    window.__retnerPassLogo = {{ 'retner-logo.png' | asset_url | json }};   // "Secured by Retner" under the login popup
+    // Smart popups (retner-smart.js): loaded only on stores that switched them on.
+    var smartSrc = {{ 'retner-smart.js' | asset_url | json }}, smartLoaded = false;
+    window.__retnerSmartLoad = function () {
+      if (smartLoaded) return; smartLoaded = true;
+      var s = document.createElement('script'); s.src = smartSrc; s.defer = true; document.head.appendChild(s);
+    };
     var src = {{ 'retner-pass.js' | asset_url | json }}, loaded = false;
     window.__retnerPassLoad = function () {
       if (loaded) return; loaded = true;
@@ -408,6 +415,7 @@
     window.addEventListener('resize', function () { var p = $('retnerPushPopup'); if (barMode && p && p.classList.contains('active')) barPush(p); });
     function showPush() {
       var p = $('retnerPushPopup'); if (!p) return;
+      if (window.__retnerSmartOpen) return pushEnded();   // a smart popup is open: this one waits for the next page
       p.classList.add('active'); if (barMode) barPush(p); else if (push.layout === 'center') shade(true, 'push');
       sessionStorage.setItem('retnerPopupShown', 'true');
       rt('popup_shown', { popup: 'push', layout: barMode ? 'mobile_bar' : (push.layout || null) });
@@ -475,6 +483,7 @@
       return true;
     }
     function showLead() {
+      if (window.__retnerSmartOpen) return;   // a smart popup is open: never two at once
       if (glassOn()) { openGlass(); }
       else { var p = $('retnerLeadPopup'); if (!p) return; p.classList.add('active'); if (lead.layout === 'center' || lead.layout === 'sheet') shade(true, 'lead'); }
       sessionStorage.setItem('retnerLeadShownSession', 'true');
@@ -707,6 +716,7 @@
               window.__retnerConfig = config;
               if (config.pass && config.pass.enabled) window.__retnerPassLoad();
               else { try { localStorage.setItem('retner_pass_cfg', JSON.stringify({ enabled: false })); } catch (e2) {} }
+              if (config.popup && config.popup.smart && config.popup.smart.enabled) window.__retnerSmartLoad();
               window.dispatchEvent(new CustomEvent('retner:config', { detail: config }));
             } catch (e1) {}
             storeLogo = config.store_logo || '';

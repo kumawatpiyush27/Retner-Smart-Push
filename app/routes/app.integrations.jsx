@@ -23,6 +23,29 @@ const EVENT_HELP = {
   "checkout.abandoned": "Checkout untouched for 30 minutes, no order since.",
   "order.placed": "An order came in (Shopify order webhook).",
   "push.subscribed": "A browser subscribed to push notifications.",
+  "visitor.identified": "A visitor gave a phone or email: the page and product they were on, the pages before it, the cart and what their behaviour says.",
+  "visit.ended": "A known contact left the store: where they stopped, the likely reason, the pages, the product they cared about most and which message fits.",
+  "page.viewed": "Live: any page of the store was opened.",
+  "product.viewed": "Live: a product page was opened (product, price).",
+  "collection.viewed": "Live: a collection page was opened.",
+  "search.performed": "Live: the shopper searched the store (the words they typed).",
+  "cart.item_added": "Live: a product went into the cart (product, quantity, cart value).",
+  "cart.item_removed": "Live: a product was taken out of the cart.",
+  "cart.viewed": "Live: the cart page was opened.",
+  "checkout.started": "Live: the shopper reached checkout.",
+  "checkout.contact_entered": "Live: phone or email was filled in at checkout.",
+  "checkout.address_entered": "Live: the delivery address was filled in.",
+  "checkout.payment_selected": "Live: a payment method was picked.",
+  "checkout.closed": "Live: the checkout window was closed without an order.",
+  "popup.shown": "Live: one of your popups appeared.",
+  "popup.closed": "Live: the shopper closed a popup.",
+  "popup.submitted": "Live: the shopper filled in a popup.",
+  "push.prompted": "Live: the allow-notifications question was shown.",
+  "push.clicked": "Live: the shopper opened one of your notifications.",
+  "customer.logged_in": "Live: the shopper signed in to their store account.",
+  "page.engaged": "Live: time on a page and how far they scrolled, one per page view.",
+  "behaviour.detected": "Live: a single moment such as size chart opened, reviews read, delivery checked or exit intent.",
+  "custom.event": "Live: an event your theme sends with RetnerEvents.track().",
 };
 
 export const loader = async ({ request }) => {
@@ -37,6 +60,7 @@ export const loader = async ({ request }) => {
   return json({
     destinations: r.ok && r.data.success ? r.data.destinations : [],
     events: r.ok && r.data.success ? r.data.events : Object.keys(EVENT_HELP),
+    liveEvents: r.ok && r.data.success && Array.isArray(r.data.live_events) ? r.data.live_events : [],
     storeId: session.shop.split(".")[0],
     inboundUrl: `${BACKEND_URL}/webhooks/inbound/consent`,
     error: r.ok && r.data.success ? null : "Could not load integrations. Please refresh.",
@@ -87,7 +111,9 @@ export const action = async ({ request }) => {
 const ago = (iso) => { if (!iso) return "—"; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 48) return `${h} h ago`; return `${Math.round(h / 24)} d ago`; };
 
 export default function IntegrationsPage() {
-  const { destinations, events, storeId, inboundUrl, error } = useLoaderData();
+  const { destinations, events, liveEvents = [], storeId, inboundUrl, error } = useLoaderData();
+  const mainEvents = events.filter((ev) => !liveEvents.includes(ev));
+  const shownLive = events.filter((ev) => liveEvents.includes(ev));
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -138,8 +164,22 @@ export default function IntegrationsPage() {
                 </InlineGrid>
                 <Text variant="headingSm" as="h3">Events</Text>
                 <InlineGrid columns={{ xs: 1, md: 2 }} gap="200">
-                  {events.map((ev) => <Checkbox key={ev} label={<span><b>{ev}</b><br /><span style={{ color: "#6d7175", fontSize: 12 }}>{EVENT_HELP[ev] || ""}</span></span>} checked={picked.includes(ev)} onChange={() => toggle(ev)} />)}
+                  {mainEvents.map((ev) => <Checkbox key={ev} label={<span><b>{ev}</b><br /><span style={{ color: "#6d7175", fontSize: 12 }}>{EVENT_HELP[ev] || ""}</span></span>} checked={picked.includes(ev)} onChange={() => toggle(ev)} />)}
                 </InlineGrid>
+                {shownLive.length > 0 && (
+                  <BlockStack gap="200">
+                    <InlineStack align="space-between" blockAlign="center">
+                      <Text variant="headingSm" as="h3">Live events</Text>
+                      <Button size="slim" onClick={() => setPicked((p) => (shownLive.every((ev) => p.includes(ev)) ? p.filter((ev) => !shownLive.includes(ev)) : [...new Set([...p, ...shownLive])]))}>
+                        {shownLive.every((ev) => picked.includes(ev)) ? "Clear all" : "Tick all"}
+                      </Button>
+                    </InlineStack>
+                    <Text as="p" tone="subdued">One webhook for each thing a known contact does on the store, sent as it happens, so the other platform can start its own journeys. Only for contacts who agreed to be messaged. A visitor who is still anonymous is not sent; when they give their details, visitor.identified carries what they did before.</Text>
+                    <InlineGrid columns={{ xs: 1, md: 2 }} gap="200">
+                      {shownLive.map((ev) => <Checkbox key={ev} label={<span><b>{ev}</b><br /><span style={{ color: "#6d7175", fontSize: 12 }}>{(EVENT_HELP[ev] || "").replace(/^Live: /, "")}</span></span>} checked={picked.includes(ev)} onChange={() => toggle(ev)} />)}
+                    </InlineGrid>
+                  </BlockStack>
+                )}
                 <Checkbox label="Include phone number and email in the payload" checked={pii} onChange={setPii} helpText="Only for channels the shopper agreed to. Turn off if the destination must not receive personal data." />
                 <InlineStack gap="200">
                   <Button variant="primary" onClick={create} loading={busyIntent === "create"} disabled={!url || !picked.length}>Add webhook</Button>
@@ -158,7 +198,7 @@ export default function IntegrationsPage() {
               {destinations.map((d, i) => (
                 <IndexTable.Row id={String(d.id)} key={d.id} position={i}>
                   <IndexTable.Cell><Text fontWeight="semibold">{d.name}</Text><Text tone="subdued" variant="bodySm" breakWord>{d.url}</Text><Text tone="subdued" variant="bodySm">secret {d.secret}{d.send_pii ? " · sends phone/email" : " · no personal data"}</Text></IndexTable.Cell>
-                  <IndexTable.Cell><Text variant="bodySm">{(d.events || []).join(", ")}</Text></IndexTable.Cell>
+                  <IndexTable.Cell><Text variant="bodySm">{(() => { const all = d.events || []; const live = all.filter((ev) => liveEvents.includes(ev)).length; return all.filter((ev) => !liveEvents.includes(ev)).concat(live ? [`${live} live event${live === 1 ? "" : "s"}`] : []).join(", "); })()}</Text></IndexTable.Cell>
                   <IndexTable.Cell>{d.status === "active" ? <Badge tone="success">Active</Badge> : d.status === "paused" ? <Badge>Paused</Badge> : <Badge tone="critical">{d.status}</Badge>}{d.consecutive_failures ? <Text tone="critical" variant="bodySm">{d.consecutive_failures} failures in a row</Text> : null}</IndexTable.Cell>
                   <IndexTable.Cell><Text variant="bodySm">{d.last_success_at ? `✓ ${ago(d.last_success_at)}` : "—"}{d.last_failure_at ? ` · ✕ ${ago(d.last_failure_at)}` : ""}</Text></IndexTable.Cell>
                   <IndexTable.Cell>

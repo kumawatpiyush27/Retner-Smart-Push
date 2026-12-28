@@ -94,6 +94,12 @@
     // The first name is kept with the number, so the greeting can use it after the login has ended.
     function rememberName(name) { var k = known(); if (k) { k.n = String(name || '').slice(0, 40); write(LAST_KEY, k); } }
     function forget() { write(LAST_KEY, null); }
+    // "Log out" on this device keeps the login with the remembered number ({ t, exp } beside it), so "Welcome back"
+    // lets the same shopper in again with one tap and no new code. It ends for real with "Use another number", or
+    // when the login runs out (the store's "stay logged in" days). kept(): that login, while it can still be used.
+    function keep(s) { var k = known(); if (!k || !s || !s.t) return false; k.t = s.t; k.exp = s.exp; write(LAST_KEY, k); return true; }
+    function kept(k) { return k && /^[A-Za-z0-9_-]{40,50}$/.test(k.t || '') && k.exp && new Date(k.exp).getTime() > Date.now() ? k.t : null; }
+    function unkeep() { var k = known(); if (k && (k.t || k.exp)) { delete k.t; delete k.exp; write(LAST_KEY, k); } }
     // Only the last four digits are shown.
     function masked(k) { return k.cc + ' ' + new Array(Math.max(3, k.d.length - 4) + 1).join('\u2022') + k.d.slice(-4); }
     function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
@@ -339,7 +345,7 @@
         '.btn{display:block;width:100%;height:50px;margin-top:16px;border:0;border-radius:12px;background:var(--a);color:var(--on);font-size:16px;font-weight:600;font-family:inherit;cursor:pointer}.btn[disabled]{opacity:.55;cursor:default}' +
         '.err{min-height:20px;margin-top:10px;font-size:13px;line-height:1.4;color:var(--bad)}' +
         '.links{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;margin-top:12px;font-size:14px;color:var(--dim)}.link{border:0;background:none;padding:6px 2px;font:inherit;color:var(--link);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}.link[disabled]{color:var(--dim);text-decoration:none;cursor:default;font-weight:400}' +
-        '.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;margin-top:14px;font-size:11.5px;color:var(--dim)}.foot.two{justify-content:space-between}.foot a{color:inherit;text-decoration:none}.foot a:hover{text-decoration:underline}.foot .sec{white-space:nowrap}.foot .rt{display:inline-flex;align-items:baseline;color:var(--mut)}.foot .rt svg{display:block;flex:none;width:15px;height:13px}.foot .rt b{margin-left:-.5px;font:800 12.5px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;letter-spacing:-.04em}.d-midnight .foot .rt path:first-child{fill:#25B865}.ok{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:28px;margin:6px auto 14px}.center{text-align:center}' +
+        '.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;margin-top:14px;font-size:11.5px;color:var(--dim)}.foot.two{justify-content:space-between}.foot a{color:inherit;text-decoration:none}.foot a:hover{text-decoration:underline}.foot .sec{white-space:nowrap}.foot .rt{display:inline-flex;align-items:baseline;color:var(--mut)}.foot .rt svg{display:block;flex:none;width:15px;height:13px}.foot .rt b{margin-left:-.5px;font:800 12.5px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;letter-spacing:-.04em}.d-midnight .foot .rt path:first-child{fill:#25B865}.foot .rt.pic{align-items:center;vertical-align:middle}.foot .rt img{width:auto;height:18px;max-width:none;margin:-2px 0 0 1px;border:0;border-radius:0;box-shadow:none}.ok{width:56px;height:56px;border-radius:50%;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;font-size:28px;margin:6px auto 14px}.center{text-align:center}' +
         '.html{color:var(--ink);overflow-wrap:anywhere}.html img{max-width:100%;height:auto}.html a{color:var(--link)}.html h1,.html h3,.html h4{margin:0 0 6px;line-height:1.25;color:var(--ink)}.slot{display:block}.slot>form>h2:first-child{margin-top:16px}';
     // Added on top of POP_CSS on small screens: the popup becomes a sheet at the bottom.
     var POP_CSS_PHONE = '.shade{align-items:flex-end;justify-content:center;padding:0}.card,.d-split .card,.d-corner .card,.d-offer .card,.d-perks .card{max-width:none;max-height:92vh;border-radius:22px 22px 0 0}.main{padding-bottom:max(18px,env(safe-area-inset-bottom))}' +
@@ -508,6 +514,17 @@
         }
         logo.appendChild(svg);
         p = document.createElement('b'); p.setAttribute('aria-hidden', 'true'); p.textContent = 'etner'; logo.appendChild(p);
+        // The Retner logo itself (a small picture: window.__retnerPassLogo, set by the page), where its dark letters can
+        // be read. On the dark design, on a page that does not pass the picture, or if it does not load, the drawn mark above stays.
+        var pic = /^(https:\/\/|\/)/.test(String(window.__retnerPassLogo || '')) && !(c && c.design === 'midnight') ? document.createElement('img') : null;
+        if (pic) {
+            var drawn = [svg, p];
+            pic.alt = ''; pic.width = 63; pic.height = 18; pic.decoding = 'async';
+            pic.onload = function () { if (pic.naturalWidth < 8) return; drawn.forEach(function (n) { n.style.display = 'none'; }); pic.style.display = 'block'; logo.className = 'rt pic'; };
+            pic.style.display = 'none';
+            pic.src = window.__retnerPassLogo;
+            logo.appendChild(pic);
+        }
         s.appendChild(logo);
         f.appendChild(s);
         return f;
@@ -619,16 +636,27 @@
         var err = h('div', { class: 'err', role: 'alert' });
         var btn = h('button', { class: 'btn', type: 'submit', text: 'Continue as ' + masked(k) });
         var data = { country: k.c, digits: k.d, phone: k.cc + k.d, consent: false, back: true };
+        var old = s ? null : kept(k);   // logged out on this device, the login itself is still good
         var other = h('button', { class: 'link', type: 'button', text: 'Use another number', onclick: function () {
             forget();
+            if (old) api('logout', { token: old });
             if (s) { clearSession(); if (s.t) api('logout', { token: s.t }); }
             count('view'); phoneStep({});
         } });
+        var failed = function (r) { btn.disabled = false; btn.textContent = 'Continue as ' + masked(k); err.textContent = sendError(r); };
+        var withCode = function () { btn.textContent = cfg.no_code ? 'One moment\u2026' : 'Sending code\u2026'; enter(data, 'welcome', failed); };
         paint(h('form', { novalidate: true, onsubmit: function (e) {
             e.preventDefault();
             if (s) { closeLogin('done'); return; }
-            btn.disabled = true; btn.textContent = cfg.no_code ? 'One moment\u2026' : 'Sending code\u2026'; err.textContent = '';
-            enter(data, 'welcome', function (r) { btn.disabled = false; btn.textContent = 'Continue as ' + masked(k); err.textContent = sendError(r); });
+            btn.disabled = true; btn.textContent = 'One moment\u2026'; err.textContent = '';
+            if (!old) { withCode(); return; }
+            // One tap, no code: the server says whether that login still stands. If not, the code is sent as before.
+            api('resume', { token: old }).then(function (r) {
+                if (!modal) return;
+                if (r.data.success) { loggedIn({ token: old, expires_at: r.data.expires_at || k.exp, profile: { first_name: r.data.first_name || k.n || '' }, after_login: cfg.after_login }, data, true); return; }
+                if (r.status === 401 || r.data.code === 'session') { old = null; unkeep(); withCode(); return; }
+                failed(r);
+            });
         } }, [
             cfg.html ? null : popHead(cfg, iconSvg(26), (w.title || 'Welcome back') + name, s ? 'You are logged in with this number.' : 'Log in again with the number you used last time.'),
             cfg.html ? h('h2', { text: (w.title || 'Welcome back') + name }) : null,
@@ -764,11 +792,12 @@
         setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
     }
 
-    function loggedIn(res, data) {
+    // resumed: "Welcome back" let the shopper in with the login this device had kept (no code this time).
+    function loggedIn(res, data, resumed) {
         setSession(res.token, res.expires_at, res.profile);
         remember(data, res.profile);
         mark('return', today()); mark('greet', today());   // logging in today is not "coming back" today
-        track('popup_submitted', { popup: 'login', step: 'code', consent: !!data.consent, new_customer: !!res.new_customer, back: !!data.back });
+        track('popup_submitted', { popup: 'login', step: resumed ? 'welcome' : 'code', consent: !!data.consent, new_customer: !!res.new_customer, back: !!data.back, resumed: resumed ? true : undefined });
         try { document.dispatchEvent(new CustomEvent('retner:login', { detail: { new_customer: !!res.new_customer } })); } catch (e) {}
         var name = res.profile && res.profile.first_name;
         setBody([h('div', { class: 'center' }, [h('div', { class: 'ok', text: '\u2713' }), h('h2', { text: name ? 'Welcome back, ' + name : 'You are logged in' }),
@@ -798,7 +827,7 @@
         '.bar{height:8px;border-radius:999px;background:#eef0f3;overflow:hidden;margin:10px 0 6px}.bar i{display:block;height:100%;background:var(--a);border-radius:999px}' +
         '.todo{display:flex;align-items:center;gap:10px;width:100%;padding:11px 12px;margin-top:8px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa;font:600 14px/1.3 inherit;font-family:inherit;color:#111827;cursor:pointer;text-align:left}.todo:hover{border-color:var(--a)}.todo span{flex:1}.todo b{color:var(--a);font-size:18px;line-height:1}' +
         '.addr{border:1px solid #e5e7eb;border-radius:12px;padding:13px 14px;margin-top:10px}.addr p{margin:0;color:#374151}.addr .nm{font-weight:700;color:#111827;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.acts{display:flex;gap:16px;flex-wrap:wrap;margin-top:6px}' +
-        '.order{border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-top:10px}.order .oh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}.order .on{font-weight:700}.order .od{color:#6b7280;font-size:13px}' +
+        '.order{border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-top:10px}.order .oh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}.order .on{font-weight:700}.order .od{color:#6b7280;font-size:13px}.omore{margin-top:12px}.onote{margin:12px 2px 0;text-align:center}' +
         '.items{display:flex;gap:10px;margin:12px 0;align-items:center;min-width:0}.thumb{width:56px;height:56px;border-radius:10px;border:1px solid #e5e7eb;object-fit:cover;background:#f3f4f6;flex:none}.thumb.ph{display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:12px;font-weight:600}' +
         '.ititle{min-width:0;flex:1;font-size:14px;color:#374151;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.of{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.total{font-weight:700}.oa{display:flex;gap:8px;flex-wrap:wrap}' +
         '.empty{text-align:center;padding:22px 10px;color:#6b7280}.empty p{margin:0 0 12px}.muted{color:#6b7280;font-size:13px}.skel{height:120px;border-radius:16px;background:linear-gradient(90deg,#f3f4f6,#e9ebef,#f3f4f6);background-size:200% 100%;animation:sh 1.2s linear infinite}@keyframes sh{to{background-position:-200% 0}}' +
@@ -969,7 +998,11 @@
             h('p', { text: [a.address1, a.address2].filter(Boolean).join(', ') }),
             h('p', { text: [a.city, a.province, a.zip].filter(Boolean).join(', ') + (a.country ? ', ' + a.country : '') }),
             a.phone ? h('p', { class: 'muted', text: a.phone }) : null,
-            h('div', { class: 'acts' }, [
+            // a.found: saved with this number on another customer record of the store (a guest checkout). It is
+            // shown so the shopper has it; "Save" makes a copy on their own account, the other record is not touched.
+            a.found ? h('div', { class: 'acts' }, h('button', { class: 'link', type: 'button', text: 'Save to my addresses', onclick: function (e) {
+                call('address/save', { address: a, make_default: !state.addresses.length }, e.target, null, 'Saving\u2026').then(function (d) { if (d) { toast('Address saved'); loadAccount(); } });
+            } })) : h('div', { class: 'acts' }, [
                 h('button', { class: 'link', type: 'button', text: 'Edit', onclick: function () { editAddress(state, a); } }),
                 a.is_default ? null : h('button', { class: 'link', type: 'button', text: 'Make default', onclick: function (e) { call('address/default', { id: a.id }, e.target).then(function (d) { if (d) { toast('Default address updated'); loadAccount(); } }); } }),
                 h('button', { class: 'link danger', type: 'button', text: 'Remove', onclick: function () { removeAddress(a); } })])]);
@@ -1044,7 +1077,9 @@
 
         var todo = [];
         if (!p.first_name) todo.push(['Add your name', function () { editName(state); }]);
-        if (!p.email_verified) todo.push([p.email ? 'Verify your email' : 'Add your email', function () { editEmail(state); }]);
+        // cfg.email_code === false: the Retner team has no email sender connected, so a code cannot be emailed. Nothing is offered then.
+        var canEmail = !cfg || cfg.email_code !== false;
+        if (!p.email_verified && canEmail) todo.push([p.email ? 'Verify your email' : 'Add your email', function () { editEmail(state); }]);
         if (access.customers && !addresses.length) todo.push(['Add a delivery address', function () { editAddress(state, null); }]);
         var steps = access.customers ? 3 : 2, done = steps - todo.length;
         var left = h('div', { class: 'col' }), right = h('div', { class: 'col' });
@@ -1057,18 +1092,38 @@
             h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Name' }), h('div', { class: 'v', text: p.name || 'Not added yet' })]), h('button', { class: 'link', type: 'button', text: p.name ? 'Edit' : 'Add', onclick: function () { editName(state); } })]),
             h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Mobile' }), h('div', { class: 'v', text: p.phone })]), h('span', { class: 'pill good', text: '\u2713 Verified' })]),
             h('div', { class: 'rowi' }, [h('div', {}, [h('div', { class: 'k', text: 'Email' }), h('div', { class: 'v', text: p.email || 'Not added yet' })]),
-                p.email_verified ? h('span', { class: 'pill good', text: '\u2713 Verified' }) : h('button', { class: 'link', type: 'button', text: p.email ? 'Verify' : 'Add', onclick: function () { editEmail(state); } })])]));
+                p.email_verified ? h('span', { class: 'pill good', text: '\u2713 Verified' }) : canEmail ? h('button', { class: 'link', type: 'button', text: p.email ? 'Verify' : 'Add', onclick: function () { editEmail(state); } }) : null])]));
 
         if (access.customers) {
-            var shown = addresses.slice(0, 1), rest = addresses.slice(1);
+            var every = addresses.concat(state.found_addresses || []);
+            var shown = every.slice(0, 1), rest = every.slice(1);
             var list = h('div', {}, shown.map(function (a) { return addressCard(state, a); }));
-            var more = rest.length ? h('button', { class: 'link', type: 'button', text: 'View all (' + addresses.length + ')', onclick: function () { rest.forEach(function (a) { list.appendChild(addressCard(state, a)); }); more.parentNode.removeChild(more); } }) : null;
+            var more = rest.length ? h('button', { class: 'link', type: 'button', text: 'View all (' + every.length + ')', onclick: function () { rest.forEach(function (a) { list.appendChild(addressCard(state, a)); }); more.parentNode.removeChild(more); } }) : null;
             right.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, [h('h2', { text: 'Addresses' }), h('button', { class: 'btn ghost small', type: 'button', text: '+ Add address', onclick: function () { editAddress(state, null); } })]),
-                addresses.length ? list : h('div', { class: 'empty' }, h('p', { text: 'No saved address yet. Add one to check out faster next time.' })), more]));
+                every.length ? list : h('div', { class: 'empty' }, h('p', { text: 'No saved address yet. Add one to check out faster next time.' })), more]));
         }
         if (access.orders) {
-            right.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, h('h2', { text: 'Recent orders' })),
-                orders.length ? h('div', {}, orders.map(orderCard)) : h('div', { class: 'empty' }, [h('p', { text: 'You have not placed an order yet.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Start shopping' })])]));
+            // The server lists every order of this shopper (newest first): ten in full, the rest as ids read ten at a time.
+            // access.all_orders === false: Shopify gives this store's app only the last 60 days, so the page says so.
+            var recentOnly = access.all_orders === false;
+            var olist = h('div', {}, orders.map(orderCard));
+            var rest = (state.more_order_ids || []).slice();
+            var moreBtn = h('button', { class: 'btn ghost wide', type: 'button', text: 'Show more orders' });
+            var moreRow = rest.length ? h('div', { class: 'omore' }, moreBtn) : null;
+            moreBtn.onclick = function () {
+                var ids = rest.slice(0, 10);
+                call('orders', { ids: ids }, moreBtn, null, 'Loading\u2026').then(function (d) {
+                    if (!d) return;
+                    rest = rest.slice(ids.length);
+                    state.more_order_ids = rest;
+                    (d.orders || []).forEach(function (o) { orders.push(o); olist.appendChild(orderCard(o)); });
+                    if (!rest.length && moreRow.parentNode) moreRow.parentNode.removeChild(moreRow);
+                });
+            };
+            right.appendChild(h('div', { class: 'card' }, [h('div', { class: 'head' }, h('h2', { text: recentOnly ? 'Recent orders' : 'Your orders' })),
+                orders.length ? olist : h('div', { class: 'empty' }, [h('p', { text: recentOnly ? 'No orders in the last 60 days.' : 'You have not placed an order yet.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Start shopping' })]),
+                orders.length ? moreRow : null,
+                orders.length && recentOnly ? h('p', { class: 'muted onote', text: 'Orders from the last 60 days are shown here.' }) : null]));
         }
         if (!access.customers && !access.orders) {
             right.appendChild(h('div', { class: 'card' }, h('div', { class: 'empty' }, [h('p', { text: 'You are logged in. Keep shopping and check out faster with your saved details.' }), h('a', { class: 'btn', href: '/collections/all', text: 'Continue shopping' })])));
@@ -1080,6 +1135,8 @@
         var s = session();
         clearSession();
         var leave = function () { location.href = '/'; };
+        // With "Welcome back" on, the login stays on this device for a one-tap return (see keep). Otherwise it ends here.
+        if (s && s.t && cfg && cfg.welcome && keep(s)) { leave(); return; }
         if (s && s.t) api('logout', { token: s.t }).then(leave); else leave();
     }
 

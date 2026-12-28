@@ -27,6 +27,8 @@ export const loader = async ({ request }) => {
       // Free and after the trial; the lead popup only runs from Growth up.
       if (d.can_remove_branding === false) { if (popup.push) popup.push.show_brand = true; if (popup.lead) popup.lead.show_brand = true; }
       if (d.lead_popup_unlocked === false && popup.lead) popup.lead.enabled = false;
+      // Smart popups collect numbers like the lead popup: same plan lock, and "Secured by Retner" follows the same rule.
+      if (popup.smart && popup.smart.enabled) { if (d.lead_popup_unlocked === false) popup.smart = { enabled: false }; else if (d.can_remove_branding === false) popup.smart.show_brand = true; }
       // Older embeds (before the two-popup split) read a flat object.
       const lead = popup.lead || {};
       Object.assign(popup, popup.push || {}, { v: 3, push: popup.push, lead: popup.lead || null, brand: popup.brand || null, icon: popup.icon || null,
