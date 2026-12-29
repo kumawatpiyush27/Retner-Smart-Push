@@ -2,6 +2,10 @@
 // to the merchant's WhatsApp / SMS / email platform, and the inbound consent
 // endpoint that platform calls back for double opt-in and STOP. Backed by
 // /my-store/webhooks on the backend (see backend/webhooks.js).
+//
+// Retner account: Retner (Integrations → Retner Smart Push → Setup) shows a webhook
+// address and a secret key; the merchant pastes both here and clicks Enable. Backed
+// by /my-store/retner on the backend (see backend/retner-link.js).
 import { useEffect, useState } from "react";
 import { json } from "@remix-run/node";
 import { useActionData, useFetcher, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
@@ -23,6 +27,8 @@ const EVENT_HELP = {
   "checkout.abandoned": "Checkout untouched for 30 minutes, no order since.",
   "order.placed": "An order came in (Shopify order webhook).",
   "push.subscribed": "A browser subscribed to push notifications.",
+  "persona.detected": "A visit ended and we read what held the shopper back (contacts you can message).",
+  "push.clicked": "A contact clicked a push from a campaign, an automation or a journey.",
   "visitor.identified": "A visitor gave a phone or email: the page and product they were on, the pages before it, the cart and what their behaviour says.",
   "visit.ended": "A known contact left the store: where they stopped, the likely reason, the pages, the product they cared about most and which message fits.",
   "page.viewed": "Live: any page of the store was opened.",
@@ -41,7 +47,6 @@ const EVENT_HELP = {
   "popup.closed": "Live: the shopper closed a popup.",
   "popup.submitted": "Live: the shopper filled in a popup.",
   "push.prompted": "Live: the allow-notifications question was shown.",
-  "push.clicked": "Live: the shopper opened one of your notifications.",
   "customer.logged_in": "Live: the shopper signed in to their store account.",
   "page.engaged": "Live: time on a page and how far they scrolled, one per page view.",
   "behaviour.detected": "Live: a single moment such as size chart opened, reviews read, delivery checked or exit intent.",
@@ -56,8 +61,9 @@ export const loader = async ({ request }) => {
     const r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(deliveriesFor)}/deliveries?limit=50`);
     return json({ deliveries: r.ok && r.data.success ? r.data.deliveries : [] });
   }
-  const r = await backendFetch(session.shop, "/my-store/webhooks");
+  const [r, rt] = await Promise.all([backendFetch(session.shop, "/my-store/webhooks"), backendFetch(session.shop, "/my-store/retner")]);
   return json({
+    retner: rt.ok && rt.data.success ? rt.data : null,
     destinations: r.ok && r.data.success ? r.data.destinations : [],
     events: r.ok && r.data.success ? r.data.events : Object.keys(EVENT_HELP),
     liveEvents: r.ok && r.data.success && Array.isArray(r.data.live_events) ? r.data.live_events : [],
@@ -73,6 +79,16 @@ export const action = async ({ request }) => {
   const intent = String(form.get("intent") || "");
   const id = String(form.get("id") || "");
   let r;
+  if (intent === "retner_enable") {
+    r = await backendFetch(session.shop, "/my-store/retner", { method: "POST", body: { webhook_url: String(form.get("webhook_url") || ""), secret: String(form.get("secret") || "") } });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not connect to Retner. Try again." });
+    return json({ ok: true, message: "Connected to Retner. Its journeys now get this store's events.", refresh: true });
+  }
+  if (intent === "retner_disconnect") {
+    r = await backendFetch(session.shop, "/my-store/retner", { method: "DELETE" });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not disconnect Retner." });
+    return json({ ok: true, message: "Retner disconnected.", refresh: true });
+  }
   if (intent === "create") {
     let events = []; try { events = JSON.parse(String(form.get("events") || "[]")); } catch { events = []; }
     r = await backendFetch(session.shop, "/my-store/webhooks", { method: "POST", body: { name: String(form.get("name") || ""), url: String(form.get("url") || ""), events, send_pii: String(form.get("send_pii")) === "1", preset: String(form.get("preset") || "custom") } });
@@ -108,15 +124,30 @@ export const action = async ({ request }) => {
   return json({ ok: false, message: "Unknown action." });
 };
 
+// What the merchant sees for the linked Retner account: [label, Polaris tone].
+function retnerBadge(rt) {
+  if (rt.status === "disabled") return ["Stopped after failures", "critical"];
+  if (rt.status === "paused") return ["Paused", undefined];
+  if (!rt.last_success_at) return ["Waiting for first event", "attention"];
+  const failing = rt.last_failure_at && new Date(rt.last_failure_at).getTime() > new Date(rt.last_success_at).getTime();
+  return failing ? ["Needs attention", "warning"] : ["Connected", "success"];
+}
+
 const ago = (iso) => { if (!iso) return "—"; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 48) return `${h} h ago`; return `${Math.round(h / 24)} d ago`; };
 
 export default function IntegrationsPage() {
-  const { destinations, events, liveEvents = [], storeId, inboundUrl, error } = useLoaderData();
+  const { destinations, events, liveEvents = [], storeId, inboundUrl, error, retner } = useLoaderData();
   const mainEvents = events.filter((ev) => !liveEvents.includes(ev));
   const shownLive = events.filter((ev) => liveEvents.includes(ev));
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
+  const [retnerAddress, setRetnerAddress] = useState("");
+  const [retnerKey, setRetnerKey] = useState("");
+  const enableRetner = () => submit({ intent: "retner_enable", webhook_url: retnerAddress, secret: retnerKey }, { method: "POST" });
+  useEffect(() => { if (retner?.connected) { setRetnerAddress(""); setRetnerKey(""); } }, [retner?.connected]);
+  const disconnectRetner = () => { if (window.confirm("Disconnect Retner? Its journeys stop getting events from this store.")) submit({ intent: "retner_disconnect" }, { method: "POST" }); };
+  const [retnerLabel, retnerTone] = retner?.connected ? retnerBadge(retner) : ["", undefined];
   const busy = navigation.state !== "idle";
   const busyIntent = busy ? navigation.formData?.get("intent") : null;
   const busyId = busy ? String(navigation.formData?.get("id") || "") : "";
@@ -144,6 +175,36 @@ export default function IntegrationsPage() {
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
+            {retner && (
+              <Card>
+                <BlockStack gap="300">
+                  <InlineStack align="space-between" blockAlign="center" wrap>
+                    <InlineStack gap="200" blockAlign="center">
+                      <Text variant="headingMd" as="h2">Retner</Text>
+                      {retner.connected && <Badge tone={retnerTone}>{retnerLabel}</Badge>}
+                    </InlineStack>
+                    {retner.connected
+                      ? <Button tone="critical" onClick={disconnectRetner} loading={busyIntent === "retner_disconnect"}>Disconnect</Button>
+                      : retner.get_retner_url && <Button onClick={() => window.open(retner.get_retner_url, "_blank")}>Get Retner</Button>}
+                  </InlineStack>
+                  {retner.connected ? (
+                    <BlockStack gap="100">
+                      <Text as="p">New leads, shopper personas, abandoned carts, viewed products and push clicks start your Retner journeys.</Text>
+                      <Text as="p" tone="subdued" variant="bodySm">{retner.last_success_at ? `Last event delivered ${ago(retner.last_success_at)}.` : "No event delivered yet."}{retner.status === "disabled" ? " Retner no longer knows this connection, so events are on hold. Disconnect, then connect again with a new address and key from Retner." : ""}</Text>
+                    </BlockStack>
+                  ) : (
+                    <BlockStack gap="300">
+                      <Text as="p">Start WhatsApp, SMS and email journeys in Retner from what shoppers do on this store. In <Button variant="plain" onClick={() => window.open(retner.retner_url || "https://app.retner.ai", "_blank")}>Retner</Button>, open Integrations and click Setup on Retner Smart Push. Copy the webhook address and the secret key from there and paste them here.</Text>
+                      <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                        <TextField label="Webhook address" value={retnerAddress} onChange={setRetnerAddress} autoComplete="off" placeholder="https://…" />
+                        <TextField label="Secret key" value={retnerKey} onChange={setRetnerKey} autoComplete="off" placeholder="whsec_…" />
+                      </InlineGrid>
+                      <InlineStack><Button variant="primary" onClick={enableRetner} loading={busyIntent === "retner_enable"} disabled={!retnerAddress || !retnerKey}>Enable</Button></InlineStack>
+                    </BlockStack>
+                  )}
+                </BlockStack>
+              </Card>
+            )}
             {secretFor && (
               <Banner tone="info" title={`Signing secret for ${secretFor.name || "this webhook"}`} onDismiss={() => setSecretFor(null)}>
                 <p>Paste it in your platform. It is shown only now; rotate it later if you lose it.</p>
