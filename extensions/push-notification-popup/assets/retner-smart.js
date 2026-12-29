@@ -8,6 +8,9 @@
  *   pincode checked        -> delivery        coupon tried / failed -> discount
  *   reviews read           -> trust           sold out seen         -> stock
  *   leaving with a cart    -> cart_exit       … (POINTS below)
+ * and to what the visit adds up to: what was searched, which store pages were opened,
+ * products gone back to, how long a part of the product page was read, what went in and
+ * out of the cart (the same behaviour personas.js reads on the server).
  * Leaving without a cart opens the popup of the strongest concern seen so far.
  *
  * Rules that keep it quiet: nothing without analytics consent, never in checkout,
@@ -28,9 +31,9 @@
     var RETURN_DELAY = 4000;              // a returning visitor's popup, after the page settled
     var MEMORY_DAYS = 30;
     var S_KEY = 'retnerSmartVisit', L_KEY = 'retnerSmartMem';
-    var ORDER = ['cart_exit', 'stock', 'discount', 'delivery', 'trust', 'returns', 'size', 'option', 'payment', 'not_found', 'help', 'compare', 'bulk'];
+    var ORDER = ['cart_exit', 'stock', 'discount', 'delivery', 'trust', 'returns', 'size', 'option', 'payment', 'not_found', 'info', 'help', 'compare', 'bulk'];
     // Popups that only ask for a number: no use once the number is known.
-    var ASK_ONLY = { discount: 1, stock: 1, cart_exit: 1, size: 1, option: 1, help: 1, not_found: 1, bulk: 1 };
+    var ASK_ONLY = { discount: 1, stock: 1, cart_exit: 1, size: 1, option: 1, help: 1, not_found: 1, bulk: 1, info: 1 };
     var POINTS = {
         coupon_tried: [['discount', 3]], coupon_failed: [['discount', 4]], offers_opened: [['discount', 2]], cart_emptied: [['discount', 2]],
         pincode_checked: [['delivery', 3]], pincode_unserviceable: [['delivery', 4]], shipping_info_opened: [['delivery', 3]],
@@ -40,6 +43,36 @@
         search_no_results: [['not_found', 3]], compare_used: [['compare', 3]], quantity_raised: [['bulk', 3]],
         rage_click: [['help', 2]], dead_click: [['help', 2]]
     };
+    // The rest follows personas.js on the server, which reads the same behaviour afterwards, so a visitor the
+    // Personas page calls "worried about delivery" has also been offered the delivery popup. The lists are a
+    // little narrower here: a popup in front of the shopper needs a clearer sign than a label in a report.
+    // What a store search is about.
+    var WORDS = [
+        ['discount', /\b(coupons?|promo|discounts?|offers?|sale|deals?|code|voucher|cashback|cheap(est)?|sasta|clearance|bogo|free gift|lowest price)\b/],
+        ['delivery', /\b(shipping|deliver(y|ed|s)?|pin ?code|courier|dispatch(ed)?|shipment|how many days|kab tak|kitne din)\b/],
+        ['returns', /\b(returns?|refunds?|exchange|replace(ment)?|cancel(lation)?|warranty|guarantee|money ?back)\b/],
+        ['trust', /\b(original|genuine|fake|authentic(ity)?|legit|certified|certificates?|certification|fssai|lab (report|test|tested)|reviews?|testimonials?|asli|nakli)\b/],
+        ['payment', /\b(cod|cash on delivery|emi|pay ?later|upi|payment|net ?banking)\b/],
+        ['size', /\b(size ?(chart|guide)|sizing|fit guide|measurements?)\b/],
+        ['help', /\b(customer care|contact|helpline|support|complaint|whatsapp number|phone number)\b/],
+        ['stock', /\b(restock(ed|ing)?|back in stock|out of stock|in stock|sold out|notify me)\b/],
+        ['bulk', /\b(bulk|wholesale|b2b|distributor|dealer(ship)?|franchise|corporate)\b/],
+        ['compare', /\b(vs|versus|compare|comparison|difference)\b/]
+    ];
+    var QUESTION = /\b(how|what|which|why|when|kya|kaise|kaun|kitna|is it|does it|can i|side effects?|benefits?|uses?|dosage|ingredients?|safe)\b/;
+    // What a store page (/pages/…, /policies/…) is about, by its address: [concern, words, points].
+    var PAGES = [
+        ['delivery', /(shipping|delivery|dispatch)/, 3], ['returns', /(refund|return|exchange|cancell|warranty|guarantee)/, 3],
+        ['payment', /(payment|cash-on-delivery|(^|-)(cod|emi)(-|$))/, 3], ['size', /(size-?chart|size-?guide|sizing|fit-?guide|measurement)/, 3],
+        ['help', /(contact|support|help|customer-care|complaint)/, 3], ['bulk', /(bulk|wholesale|b2b|distributor|dealer|franchise|corporate)/, 3],
+        ['discount', /(offer|coupon|discount|cashback|(^|-)(deals?|sales?)(-|$))/, 3], ['info', /(faq|frequently|questions|how-to|how-it-works)/, 2],
+        ['trust', /(about|our-story|who-we-are|why-|certif|lab-?report|authentic|genuine|testimonial|review|founder)/, 2]
+    ];
+    var OFFER_LIST = /(offer|coupon|discount|cashback|clearance|bogo|(^|-)(deals?|sales?|under|below|combo)(-|$))/;
+    var BULK_LIST = /(bulk|wholesale|b2b)/;
+    var DEAL_SOURCE = /(coupon|deal|cashback|grabon|cashkaro|desidime|couponzguru|freekaamaal|pricee|smartprix|mysmartprice)/;
+    // Parts of a product page that are product information (retner-events.js times them).
+    var INFO_PARTS = ['ingredients', 'how_to_use', 'specs', 'description', 'faq', 'benefits', 'materials', 'nutrition', 'compatibility', 'dimensions'];
     var LEAVING = { exit_intent: 1, scrolled_up_fast: 1, went_idle: 1, checkout_returned: 1 };
     var CC = { IN: '+91', US: '+1', GB: '+44', AE: '+971', SA: '+966', SG: '+65', AU: '+61', CA: '+1', DE: '+49', FR: '+33', NP: '+977', BD: '+880', LK: '+94', MY: '+60' };
 
@@ -87,10 +120,14 @@
     }
 
     // ------------------------------------------------------------ scoring
+    function state() { var v = visit() || {}; v.scores = v.scores || {}; v.shown = v.shown || []; return v; }
+    // Behaviour that counts a set number of times in a visit, however often it repeats.
+    function upTo(key, n) { var v = state(); v.once = v.once || {}; if ((v.once[key] || 0) >= n) return false; v.once[key] = (v.once[key] || 0) + 1; saveVisit(v); return true; }
+    function once(key) { return upTo(key, 1); }
+    function inCart(id) { var it = id ? (state().items || {})[String(id)] : null; return !!(it && it.v && it.v.length); }
     function add(concern, pts, trigger) {
-        if (!cfg || !cfg.rules || !cfg.rules[concern]) return;
-        var v = visit() || { scores: {}, shown: [], carts: 0 };
-        v.scores = v.scores || {};
+        if (!cfg || !cfg.rules || !cfg.rules[concern] || !(pts > 0)) return;
+        var v = state();
         v.scores[concern] = Math.min(12, (v.scores[concern] || 0) + pts);
         saveVisit(v);
         var m = mem(); m.scores = v.scores; m.at = Date.now(); saveMem(m);
@@ -116,13 +153,17 @@
     function onSignal(p) {
         var kind = String(p.kind || '');
         if (LEAVING[kind]) return onLeaving(kind);
+        // Product information counts only while the product is not in the cart: after that they have decided.
+        var undecided = !inCart(p.product_id);
         if (kind === 'text_copied') {
             if (p.what === 'code') add('discount', 2, kind);
             else if (p.what === 'price') { add('compare', 2, kind); add('discount', 1, kind); }
             else if (p.what === 'title') add('compare', 2, kind);
+            else if (undecided) add('info', 1, kind);
             return;
         }
-        if (kind === 'info_opened') { if (p.topic === 'certification') add('trust', 3, kind); return; }
+        if (kind === 'info_opened') { if (p.topic === 'certification') add('trust', 3, kind); else if (undecided) add('info', 1, kind); return; }
+        if (kind === 'gallery_browsed' || kind === 'video_played') { if (undecided) add('info', 1, kind); return; }
         if (kind === 'variant_switched') {
             var n = Number(p.count) || 0, size = /size|fit|waist|length/i.test(String(p.option || ''));
             if (size && n >= 3) add('size', 3, kind); else if (!size && n >= 5) add('option', 3, kind);
@@ -131,24 +172,143 @@
         if (kind === 'contact_tapped') { if (p.via === 'phone' || p.via === 'email') add('help', 3, kind); return; }
         (POINTS[kind] || []).forEach(function (x) { add(x[0], x[1], kind); });
     }
+    // A store search: what it was about, and a second search with no product opened in between.
+    function onSearch(p) {
+        var q = String(p.query || '').toLowerCase().replace(/[-_+/]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!q) return;
+        var v = state(), again = v.sq !== q;
+        if (again) { v.srch = (v.srch || 0) + 1; v.sq = q.slice(0, 60); saveVisit(v); }
+        if (!again) return;
+        WORDS.forEach(function (w) { if (w[1].test(q)) add(w[0], 3, 'searched'); });
+        if (QUESTION.test(q)) add('info', 3, 'searched');
+        if (v.srch === 2) add('not_found', 3, 'searched_again');
+    }
+    // Products in the order they were opened: going back to an earlier one, or opening many, is comparing.
+    function onProduct(p) {
+        var id = String(p.product_id || '');
+        if (!id) return;
+        var v = state(), seq = v.seq || [], n = seq.length;
+        v.srch = 0; v.sq = '';
+        if (seq[n - 1] === id) return saveVisit(v);   // a reload or another option of the same product
+        var back = seq.slice(Math.max(0, n - 6), Math.max(0, n - 1)).indexOf(id) !== -1;
+        seq.push(id); if (seq.length > 8) seq.shift();
+        var seen = v.seen || [], bf = v.bf || [], isNew = seen.indexOf(id) === -1, firstBack = back && bf.indexOf(id) === -1 && bf.length < 4;
+        if (isNew && seen.length < 12) seen.push(id);
+        if (firstBack) bf.push(id);
+        v.seq = seq; v.seen = seen; v.bf = bf;
+        saveVisit(v);
+        if (firstBack) add('compare', bf.length === 1 ? 3 : bf.length === 2 ? 1 : 0, 'back_and_forth');
+        if (isNew && seen.length === 4) add('compare', 2, 'many_products');
+        if (isNew && seen.length === 7) add('compare', 1, 'many_products');
+        // A third look at the same product, still not in the cart.
+        if (seq.filter(function (x) { return x === id; }).length >= 3 && !inCart(id) && once('again:' + id)) add('info', 2, 'viewed_again');
+    }
+    function readSort() {
+        var q = location.search || '', did = false;
+        if (/sort_by=price-ascending/.test(q) && once('sort')) { add('discount', 3, 'sorted_by_price'); did = true; }
+        if (/filter\.v\.price/.test(q) && once('filter')) { add('discount', 2, 'filtered_by_price'); did = true; }
+        if (did && once('pricelist')) add('compare', 1, 'sorted_by_price');
+    }
+    function onCollection(p) {
+        var hdl = String(p.handle || '').toLowerCase();
+        if (OFFER_LIST.test(hdl) && upTo('offerlist', 2)) add('discount', 2, 'offer_collection');
+        if (BULK_LIST.test(hdl) && once('bulklist')) add('bulk', 2, 'bulk_collection');
+    }
+    // The cart as this visit built it: [product] -> { v: options in the cart, q: quantity per option, r: was removed }.
+    function onCartAdd(p) {
+        var id = String(p.product_id || ''), vr = String(p.variant_id || id), q = Math.max(1, Number(p.quantity) || 1);
+        var v = state(), items = v.items || {}, it = items[id], second = false, readd = false, line = q;
+        if (id) {
+            if (!it && Object.keys(items).length < 12) it = items[id] = { v: [], q: {}, r: 0 };
+            if (it) {
+                if (it.v.indexOf(vr) === -1) { it.v.push(vr); second = it.v.length === 2; }
+                it.q[vr] = line = (it.q[vr] || 0) + q;
+                readd = !!it.r; it.r = 0;
+            }
+            v.items = items; saveVisit(v);
+        }
+        if (line >= 4 && once('qty')) add('bulk', 3, 'large_quantity');
+        if (Number(p.item_count) >= 6 && once('items')) add('bulk', 3, 'large_cart');
+        if (second && once('two:' + id)) add('option', 2, 'two_options_in_cart');
+        if (readd && once('readd:' + id)) add('option', 2, 'added_again');
+    }
+    function onCartRemove(p) {
+        var id = String(p.product_id || ''), vr = String(p.variant_id || id), v = state(), it = (v.items || {})[id];
+        if (it) {
+            it.q[vr] = Math.max(0, (it.q[vr] || 0) - Math.max(1, Number(p.quantity) || 1));
+            if (!it.q[vr]) { it.v = it.v.filter(function (x) { return x !== vr; }); it.r = 1; }
+            saveVisit(v);
+        }
+        // Took something out and kept the rest: bringing the total down.
+        if (Number(p.item_count) > 0 && once('trim')) add('discount', 2, 'cart_trimmed');
+    }
+    // A checkout that opens over the store's page (GoKwik, Shopflo, …) was closed: at which step says why.
+    function onCheckoutClosed(p) {
+        if (p.step === 'payment') add('payment', 3, 'checkout_closed');
+        else if (p.step === 'address') add('delivery', 3, 'checkout_closed');
+        if (!pending && !open) onLeaving('checkout_closed');
+    }
     function onEvent(e) {
         var d = e && e.detail;
         if (!d || !cfg) return;
-        if (d.type === 'signal') return onSignal(d.props || {});
+        var p = d.props || {};
+        if (d.type === 'signal') return onSignal(p);
+        if (d.type === 'searched') return onSearch(p);
+        if (d.type === 'product_viewed') return onProduct(p);
+        if (d.type === 'collection_viewed') return onCollection(p);
+        if (d.type === 'added_to_cart') return onCartAdd(p);
+        if (d.type === 'removed_from_cart') return onCartRemove(p);
+        if (d.type === 'checkout_closed') return onCheckoutClosed(p);
         if (d.type === 'cart_viewed') {
-            var v = visit() || { scores: {}, shown: [] };
+            var v = state();
             v.carts = (v.carts || 0) + 1; saveVisit(v);
             if (v.carts === 3) add('discount', 3, 'cart_viewed');
         }
     }
-    // What the address alone says: the contact page, a policy, a page that does not exist.
+    // What the address alone says: a page that does not exist, a policy, the contact page, the FAQs.
+    // A page counts once in a visit.
     function readPage() {
-        var p = location.pathname.toLowerCase(), type = '';
+        var p = location.pathname.toLowerCase().replace(/^\/[a-z]{2}(-[a-z]{2})?(?=\/)/, ''), type = '';
         try { type = String((window.ShopifyAnalytics.meta.page || {}).pageType || '').toLowerCase(); } catch (e) {}
         if (type === '404' || /\b404\b/.test(document.title)) return add('not_found', 3, 'page');
-        if (/\/(pages|policies)\/[^/]*(contact|support|help)/.test(p)) return add('help', 3, 'page');
-        if (/\/(pages|policies)\/[^/]*(shipping|delivery)/.test(p)) return add('delivery', 3, 'page');
-        if (/\/(pages|policies)\/[^/]*(return|refund|exchange)/.test(p)) return add('returns', 3, 'page');
+        readSort();
+        var m = /^\/(?:pages|policies)\/([^/?#]+)/.exec(p);
+        if (!m) return;
+        var v = state(), pg = v.pg || [];
+        if (pg.indexOf(m[1]) !== -1) return;
+        if (pg.length < 12) pg.push(m[1]);
+        v.pg = pg; saveVisit(v);
+        PAGES.forEach(function (x) {
+            if (!x[1].test(m[1])) return;
+            if (x[0] === 'trust') { if (upTo('trustpage', 2)) add('trust', 2, 'page'); } else add(x[0], x[2], 'page');
+        });
+    }
+    // Where the visit came from: a coupon or deals site.
+    function readSource() {
+        var t = String(document.referrer || '').replace(/^https?:\/\//, '').split('/')[0];
+        if (t === location.hostname) t = '';
+        try { var q = new URLSearchParams(location.search); t += ' ' + [q.get('utm_source'), q.get('utm_medium'), q.get('utm_campaign')].join(' '); } catch (e) {}
+        if (DEAL_SOURCE.test(t.toLowerCase())) add('discount', 3, 'deal_site');
+    }
+    // How long the parts of a product page were read (retner-events.js keeps the time). Each counts once a page.
+    function watchReading() {
+        var E = events(), done = {};
+        if (!E || typeof E.engaged !== 'function') return;
+        var give = function (key, concern, pts, trigger) { if (done[key]) return; done[key] = 1; add(concern, pts, trigger); };
+        setInterval(function () {
+            if (document.hidden || open) return;
+            var g = null;
+            try { g = E.engaged(); } catch (e) {}
+            if (!g || g.page_type !== 'product') return;
+            var s = g.sections || {};
+            if (s.shipping >= 4000) give('ship', 'delivery', 2, 'read_delivery');
+            if (s.returns >= 4000) give('ret', 'returns', 2, 'read_returns');
+            if (s.size >= 4000) give('size', 'size', 2, 'read_size');
+            if (s.offers >= 4000) give('off', 'discount', 2, 'read_offers');
+            if (inCart(g.product_id)) return;
+            INFO_PARTS.forEach(function (k) { if (s[k] >= 15000) give('a' + k, 'info', 1, 'read_details'); if (s[k] >= 45000) give('b' + k, 'info', 1, 'read_details'); });
+            if (g.active_ms >= 90000) give('long', 'info', 2, 'long_look');
+        }, 5000);
     }
     // A visitor who showed a concern last time and never saw its popup gets it on the first page now.
     function welcomeBack() {
@@ -219,6 +379,7 @@
         not_found: [O(11, 11, 7), P('M21 21l-4.5-4.5')],
         compare: [P('M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z')],
         bulk: [P('M21 8v8a2 2 0 0 1-1 1.7l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.7l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z'), P('M3.3 7L12 12l8.7-5M12 22V12')],
+        info: [O(12, 12, 9.5), P('M12 11v6'), P('M12 7.4v.2')],
         lock: [['rect', { x: 5, y: 11, width: 14, height: 9, rx: 2 }], P('M8 11V8a4 4 0 0 1 8 0v3')],
         done: [P('M4.5 12.5l5 5 10-11')],
     };
@@ -416,8 +577,11 @@
         document.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'visible' && /\/products\//.test(location.pathname) && ++tabReturns === 3) add('compare', 3, 'tab_switching');
         });
+        var fresh = !visit();
         welcomeBack();
+        if (fresh) readSource();
         readPage();
+        watchReading();
         // What happened on this page before this script arrived.
         try { ((events() && events().recent && events().recent()) || []).forEach(function (d) { onEvent({ detail: d }); }); } catch (e) {}
     }

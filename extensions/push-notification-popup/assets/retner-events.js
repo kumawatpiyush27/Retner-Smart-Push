@@ -688,8 +688,11 @@
         if (/compare/.test(text + ' ' + cls) && !/compare[-_ ]?at/.test(cls) && text.length < 40) return signal('compare_used');
         if (/(view|see|more|all|available) (all )?(offers|coupons)/.test(text)) return signal('offers_opened');
         if (/(snapmint|simpl|lazypay|zest|bnpl)/.test(cls)) return signal('payment_info_opened');
-        // An accordion row or a tab: which part of the product information was opened.
-        var toggle = el.tagName === 'SUMMARY' || el.getAttribute('role') === 'tab' || el.hasAttribute('aria-expanded') || /(accordion|collaps|tab)/.test(cls);
+        // "Check delivery", "Estimate shipping": asked about delivery without a field we could read.
+        if (text.length < 40 && /(check|estimate|calculate) (delivery|shipping|pin ?code|serviceability)/.test(text) && !said['pincode_checked:']) return signal('shipping_info_opened');
+        // An accordion row, a tab, or a button that opens the information in a pop-up or a drawer.
+        var toggle = el.tagName === 'SUMMARY' || el.getAttribute('role') === 'tab' || el.hasAttribute('aria-expanded') || el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-controls') ||
+            /(accordion|collaps|tab|modal|popup|drawer|toggle)/.test(cls);
         if (!toggle || text.length > 60) return;
         var topic = topicOf(text);
         if (!topic || topic === 'reviews') return;
@@ -697,11 +700,43 @@
         else signal('info_opened', { topic: topic }, topic);
         setTimeout(findSections, 400);   // a panel that just opened can now be timed
     }
+    // A delivery check box: named pincode, pin, zip or postal by its name, placeholder or label.
+    // The address forms of the customer account are not a delivery check.
+    var PIN_NAME = /(pin ?code|zip ?code|\bzip\b|postal|post ?code|\bpin\b|area code|delivery (check|pin|location)|check (delivery|availability)|serviceab)/;
+    function labelOf(el) {
+        var t = '';
+        try { if (el.labels && el.labels[0]) t = textOf(el.labels[0]); } catch (e) {}
+        try { t += ' ' + (el.getAttribute('title') || '') + ' ' + (el.getAttribute('data-name') || ''); } catch (e) {}
+        return t.toLowerCase();
+    }
+    function isPinField(el) {
+        if (!el || el.tagName !== 'INPUT' || /^(password|email|checkbox|radio|hidden|file|submit|button)$/i.test(el.type || '')) return false;
+        if (/^\/account/.test(page.path) || inside(el, 'form[action*="/account"]')) return false;
+        var n = (nameOf(el) + ' ' + labelOf(el)).replace(/[-_\[\]]+/g, ' ');
+        // "PIN" is also what a one-time code or a card PIN is called.
+        if (/(otp|one time|verif|passcode|password|security|login|card|cvv|upi|atm)/.test(n) || /one-time-code|cc-/.test(String(el.getAttribute('autocomplete') || ''))) return false;
+        return PIN_NAME.test(n);
+    }
+    function pinChecked(el) {
+        if (String(el.value || '').replace(/\D/g, '').length < 5) return false;
+        signal('pincode_checked');
+        watchAnswer(el, PIN_BAD, 'pincode_unserviceable');
+        return true;
+    }
+    // Some delivery checkers never send a change event (they check as you type, or live in a shadow root).
+    var pinTimer = null;
+    function onSignalInput(e) {
+        var el = null;
+        try { el = e.composedPath ? e.composedPath()[0] : e.target; } catch (err) { el = e.target; }
+        if (!el || !el.tagName || inside(el, OWN_SEL) || !isPinField(el)) return;
+        if (pinTimer) clearTimeout(pinTimer);
+        pinTimer = setTimeout(function () { pinTimer = null; pinChecked(el); }, 1200);
+    }
     function onSignalChange(e) {
         var el = e.target;
         if (!el || !el.tagName || inside(el, OWN_SEL)) return;
         var n = nameOf(el), tag = el.tagName, val = String(el.value || '');
-        if (tag === 'INPUT' && /(pin ?code|pincode|zip|postal)/.test(n) && val.replace(/\D/g, '').length >= 5) { signal('pincode_checked'); return watchAnswer(el, PIN_BAD, 'pincode_unserviceable'); }
+        if (isPinField(el)) { if (pinTimer) { clearTimeout(pinTimer); pinTimer = null; } pinChecked(el); return; }
         if (tag === 'INPUT' && /(coupon|discount|promo|voucher)/.test(n) && val.trim().length >= 3) { signal('coupon_tried'); return watchAnswer(el, COUPON_BAD, 'coupon_failed'); }
         if (/(gift[-_ ]?(wrap|note|message)|is[-_ ]?gift)/.test(n) && (el.checked || val.trim().length > 0)) return signal('gift_option_used');
         if (/quantity|qty/.test(n) && Number(val) >= 4) return signal('quantity_raised', { quantity: Math.min(999, Math.round(Number(val))) });
@@ -709,18 +744,18 @@
             inside(el, 'form[action*="/cart/add"], variant-selects, variant-radios, variant-picker, [class*="variant" i], [class*="swatch" i], [class*="product-option" i], [class*="product-form" i]')) variantChanged(el);
     }
     // What the store answered next to the field (never what was typed): "not serviceable", "invalid code".
-    var PIN_BAD = /(not (available|serviceable|deliverable)|do(es)? ?n.t deliver|do(es)? not deliver|can ?not deliver|can.t deliver|no delivery|unserviceable|out of (our )?delivery)/;
+    var PIN_BAD = /(not (available|serviceable|deliverable)|(do(es)? ?n.t|do(es)? not|can ?not|can.t|unable to|not) (deliver|ship)|no (delivery|service)|un ?serviceable|non[- ]?serviceable|out of (our )?delivery)/;
     var COUPON_BAD = /(invalid|not valid|expired|does ?n.t exist|does not exist|not applicable|enter a valid|unable to find|no such|isn.t valid)/;
     function watchAnswer(el, re, kind) {
         var box = null;
         try { box = el.closest('form') || (el.parentNode && el.parentNode.parentNode) || el.parentNode; } catch (e) { box = null; }
-        if (!box) return;
+        if (!box || !box.nodeType || box.nodeType !== 1) return;
         var look = function () {
             var t = '';
-            try { t = String(box.innerText || '').slice(0, 600).toLowerCase(); } catch (e) {}
+            try { t = String(box.innerText || box.textContent || '').slice(0, 600).toLowerCase(); } catch (e) {}
             if (re.test(t)) signal(kind);
         };
-        setTimeout(look, 1500); setTimeout(look, 4000);
+        setTimeout(look, 1500); setTimeout(look, 4000); setTimeout(look, 8000);
     }
     // A click on something that looks clickable (pointer cursor) and nothing on the page changed.
     var deadClicks = 0;
@@ -776,6 +811,7 @@
         ['scroll', 'mousemove', 'keydown', 'touchstart', 'pointerdown'].forEach(function (ev) { window.addEventListener(ev, input, { passive: true, capture: true }); });
         document.addEventListener('click', onSignalClick, true);
         document.addEventListener('change', onSignalChange, true);
+        document.addEventListener('input', onSignalInput, true);
         document.addEventListener('copy', onCopy, true);
         document.addEventListener('play', function (e) { if (e.target && e.target.tagName === 'VIDEO' && page.type === 'product' && !e.target.autoplay && !e.target.muted) signal('video_played'); }, true);
         // The pointer leaves through the top of the window: about to close the tab or go back.
@@ -839,6 +875,8 @@
         cart: function () { return lastCart ? lastCart.props : null; },
         // This page's events so far: [{ type, props }].
         recent: function () { return recent.slice(); },
+        // How this page has been read so far: active time, scroll depth and time per part of a product page.
+        engaged: function () { var sec = {}, k; for (k in eng.sections) sec[k] = eng.sections[k]; return { active_ms: eng.active, scroll_pct: eng.scroll, hides: eng.returns, sections: sec, product_id: page.productId, page_type: page.type }; },
         // Events from the theme or our popups: RetnerEvents.track('popup_shown', {...}).
         // A name outside the standard set is sent as "custom_<name>".
         track: function (type, props) { track(eventName(type), props && typeof props === 'object' ? props : {}); },
