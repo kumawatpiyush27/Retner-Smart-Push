@@ -3,13 +3,12 @@
 // endpoint that platform calls back for double opt-in and STOP. Backed by
 // /my-store/webhooks on the backend (see backend/webhooks.js).
 //
-// Retner account: the link is started in Retner (Integrations → Retner Push →
-// Connect), which opens this page with ?retner_connect=<token>. The merchant
-// clicks Allow here and goes back to Retner; nothing is typed or pasted. Backed by
-// /my-store/retner on the backend (see backend/retner-link.js).
+// Retner account: Retner (Integrations → Retner Smart Push → Setup) shows a webhook
+// address and a secret key; the merchant pastes both here and clicks Enable. Backed
+// by /my-store/retner on the backend (see backend/retner-link.js).
 import { useEffect, useState } from "react";
 import { json } from "@remix-run/node";
-import { useActionData, useFetcher, useLoaderData, useNavigate, useNavigation, useSubmit } from "@remix-run/react";
+import { useActionData, useFetcher, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
 import {
   Page, Layout, Card, Text, BlockStack, InlineStack, InlineGrid, Box, Badge, Button, Banner, TextField, Checkbox, Divider, Modal, IndexTable,
 } from "@shopify/polaris";
@@ -62,18 +61,9 @@ export const loader = async ({ request }) => {
     const r = await backendFetch(session.shop, `/my-store/webhooks/${encodeURIComponent(deliveriesFor)}/deliveries?limit=50`);
     return json({ deliveries: r.ok && r.data.success ? r.data.deliveries : [] });
   }
-  // Opened from Retner with a connect token: ask the backend who is asking.
-  const token = url.searchParams.get("retner_connect");
-  let connect = null;
-  if (token) {
-    const p = await backendFetch(session.shop, "/my-store/retner/preview", { method: "POST", body: { token } });
-    const ok = p.ok && p.data.success;
-    connect = { token, ok, accountLabel: ok ? p.data.account_label : null, connected: ok ? !!p.data.connected : false, error: ok ? null : p.data.error || "This connect link could not be read. Start again from Retner → Integrations." };
-  }
   const [r, rt] = await Promise.all([backendFetch(session.shop, "/my-store/webhooks"), backendFetch(session.shop, "/my-store/retner")]);
   return json({
     retner: rt.ok && rt.data.success ? rt.data : null,
-    connect,
     destinations: r.ok && r.data.success ? r.data.destinations : [],
     events: r.ok && r.data.success ? r.data.events : Object.keys(EVENT_HELP),
     liveEvents: r.ok && r.data.success && Array.isArray(r.data.live_events) ? r.data.live_events : [],
@@ -89,10 +79,10 @@ export const action = async ({ request }) => {
   const intent = String(form.get("intent") || "");
   const id = String(form.get("id") || "");
   let r;
-  if (intent === "retner_confirm") {
-    r = await backendFetch(session.shop, "/my-store/retner/confirm", { method: "POST", body: { token: String(form.get("token") || "") } });
-    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not connect to Retner. Start again from Retner → Integrations." });
-    return json({ ok: true, retnerReturnUrl: r.data.return_url });
+  if (intent === "retner_enable") {
+    r = await backendFetch(session.shop, "/my-store/retner", { method: "POST", body: { webhook_url: String(form.get("webhook_url") || ""), secret: String(form.get("secret") || "") } });
+    if (!r.ok || !r.data.success) return json({ ok: false, message: r.data.error || "Could not connect to Retner. Try again." });
+    return json({ ok: true, message: "Connected to Retner. Its journeys now get this store's events.", refresh: true });
   }
   if (intent === "retner_disconnect") {
     r = await backendFetch(session.shop, "/my-store/retner", { method: "DELETE" });
@@ -146,24 +136,16 @@ function retnerBadge(rt) {
 const ago = (iso) => { if (!iso) return "—"; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 48) return `${h} h ago`; return `${Math.round(h / 24)} d ago`; };
 
 export default function IntegrationsPage() {
-  const { destinations, events, liveEvents = [], storeId, inboundUrl, error, retner, connect } = useLoaderData();
+  const { destinations, events, liveEvents = [], storeId, inboundUrl, error, retner } = useLoaderData();
   const mainEvents = events.filter((ev) => !liveEvents.includes(ev));
   const shownLive = events.filter((ev) => liveEvents.includes(ev));
   const result = useActionData();
   const submit = useSubmit();
-  const navigate = useNavigate();
   const navigation = useNavigation();
-  // After Allow: remember where to go back to, and drop the used token from the address.
-  const [retnerReturnUrl, setRetnerReturnUrl] = useState(null);
-  useEffect(() => {
-    if (!result?.retnerReturnUrl) return;
-    setRetnerReturnUrl(result.retnerReturnUrl);
-    navigate("/app/integrations", { replace: true });
-  }, [result, navigate]);
-  const allowRetner = () => submit({ intent: "retner_confirm", token: connect.token }, { method: "POST" });
-  const cancelRetner = () => navigate("/app/integrations", { replace: true });
-  // Retner is another site: leave the Shopify admin iframe (as the plan page does for Shopify's approval screen).
-  const backToRetner = () => window.open(retnerReturnUrl, "_top");
+  const [retnerAddress, setRetnerAddress] = useState("");
+  const [retnerKey, setRetnerKey] = useState("");
+  const enableRetner = () => submit({ intent: "retner_enable", webhook_url: retnerAddress, secret: retnerKey }, { method: "POST" });
+  useEffect(() => { if (retner?.connected) { setRetnerAddress(""); setRetnerKey(""); } }, [retner?.connected]);
   const disconnectRetner = () => { if (window.confirm("Disconnect Retner? Its journeys stop getting events from this store.")) submit({ intent: "retner_disconnect" }, { method: "POST" }); };
   const [retnerLabel, retnerTone] = retner?.connected ? retnerBadge(retner) : ["", undefined];
   const busy = navigation.state !== "idle";
@@ -193,28 +175,6 @@ export default function IntegrationsPage() {
           <BlockStack gap="300">
             {error && <Banner tone="critical">{error}</Banner>}
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
-            {retnerReturnUrl && (
-              <Banner tone="success" title="This store is connected to Retner">
-                <BlockStack gap="200">
-                  <p>Go back to Retner to build journeys from this store&apos;s push events.</p>
-                  <InlineStack><Button variant="primary" onClick={backToRetner}>Back to Retner</Button></InlineStack>
-                </BlockStack>
-              </Banner>
-            )}
-            {connect && !retnerReturnUrl && !connect.ok && <Banner tone="critical" title="Could not open the Retner connect request">{connect.error}</Banner>}
-            {connect && !retnerReturnUrl && connect.ok && (
-              <Card>
-                <BlockStack gap="300">
-                  <Text variant="headingMd" as="h2">Connect this store to Retner account {connect.accountLabel}?</Text>
-                  <Text as="p">Retner will get this store&apos;s new leads, shopper personas, abandoned carts, viewed products and push clicks (with the phone number or email only where the shopper agreed), and its journeys can send push notifications to your subscribers.</Text>
-                  {connect.connected && <Text as="p" tone="subdued">This store is already connected to this account. Allow connects it again.</Text>}
-                  <InlineStack gap="200">
-                    <Button variant="primary" onClick={allowRetner} loading={busyIntent === "retner_confirm"}>Allow</Button>
-                    <Button onClick={cancelRetner} disabled={busyIntent === "retner_confirm"}>Cancel</Button>
-                  </InlineStack>
-                </BlockStack>
-              </Card>
-            )}
             {retner && (
               <Card>
                 <BlockStack gap="300">
@@ -229,11 +189,18 @@ export default function IntegrationsPage() {
                   </InlineStack>
                   {retner.connected ? (
                     <BlockStack gap="100">
-                      <Text as="p">Connected to Retner account <b>{retner.account_label}</b>. New leads, shopper personas, abandoned carts, viewed products and push clicks start its journeys.</Text>
-                      <Text as="p" tone="subdued" variant="bodySm">{retner.last_success_at ? `Last event delivered ${ago(retner.last_success_at)}.` : "No event delivered yet."}{retner.status === "disabled" ? " Retner stopped answering, so events are on hold. Disconnect, then connect again from Retner." : ""}</Text>
+                      <Text as="p">New leads, shopper personas, abandoned carts, viewed products and push clicks start your Retner journeys.</Text>
+                      <Text as="p" tone="subdued" variant="bodySm">{retner.last_success_at ? `Last event delivered ${ago(retner.last_success_at)}.` : "No event delivered yet."}{retner.status === "disabled" ? " Retner no longer knows this connection, so events are on hold. Disconnect, then connect again with a new address and key from Retner." : ""}</Text>
                     </BlockStack>
                   ) : (
-                    <Text as="p">Start WhatsApp, SMS and email journeys in Retner from what shoppers do on this store. To connect, open <Button variant="plain" onClick={() => window.open(retner.retner_url || "https://app.retner.ai", "_blank")}>Retner → Integrations</Button> and click Connect on Retner Push. There is nothing to copy or paste.</Text>
+                    <BlockStack gap="300">
+                      <Text as="p">Start WhatsApp, SMS and email journeys in Retner from what shoppers do on this store. In <Button variant="plain" onClick={() => window.open(retner.retner_url || "https://app.retner.ai", "_blank")}>Retner</Button>, open Integrations and click Setup on Retner Smart Push. Copy the webhook address and the secret key from there and paste them here.</Text>
+                      <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                        <TextField label="Webhook address" value={retnerAddress} onChange={setRetnerAddress} autoComplete="off" placeholder="https://…" />
+                        <TextField label="Secret key" value={retnerKey} onChange={setRetnerKey} autoComplete="off" placeholder="whsec_…" />
+                      </InlineGrid>
+                      <InlineStack><Button variant="primary" onClick={enableRetner} loading={busyIntent === "retner_enable"} disabled={!retnerAddress || !retnerKey}>Enable</Button></InlineStack>
+                    </BlockStack>
                   )}
                 </BlockStack>
               </Card>
