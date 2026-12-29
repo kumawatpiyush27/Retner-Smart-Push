@@ -38,6 +38,8 @@ export const action = async ({ request }) => {
     // Only Shopify's signed logged_in_customer_id (headless storefronts cannot prove who is logged in).
     customer_id: proxy.headless ? undefined : proxy.customerId || undefined, country: clean(data.country, 2), page: clean(data.page, 300),
     vid: VID_RE.test(data.vid || "") ? data.vid : undefined,
+    // A smart popup names the concern it answered (the backend checks it against the store's own rules).
+    smart: /^[a-z_]{3,20}$/.test(data.smart || "") ? data.smart : undefined, variant: data.variant === "b" ? "b" : undefined,
     client_ip: clientIp(request), user_agent: clean(request.headers.get("user-agent") || "", 300), event_ts: new Date().toISOString(),
   };
   if (!body.phone && !body.email) return cors(proxy, json({ success: false, error: "Enter a phone number or email." }, { status: 400 }));

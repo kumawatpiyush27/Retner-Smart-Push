@@ -9,7 +9,7 @@ import {
   Page, Layout, Card, Text, BlockStack, InlineStack, InlineGrid, Box, Badge, Button, Banner, TextField, Checkbox, RangeSlider, Select, ButtonGroup, Divider, Tabs,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
-import { backendFetch, backendUpload } from "../backend.server";
+import { backendFetch, backendUpload, dashboardUrl } from "../backend.server";
 import PopupPreview, { PopupMarkup, popupCss } from "../components/PopupPreview";
 import ImagePicker, { IMAGE_TYPES, MAX_UPLOAD } from "../components/ImagePicker";
 import { DISCOUNT_SCOPES, syncPendingRewards } from "../rewards.server";
@@ -34,6 +34,11 @@ export const loader = async ({ request }) => {
     shopDomain: session.shop,
     pendingRewards: pending.ok && pending.data.success ? (pending.data.rewards || []).length : 0,
     discountsGranted: granted,
+    // Smart popups (one popup per hesitation) are set up in the dashboard; here only their state.
+    smart: res.ok && res.data.success && res.data.smart
+      ? { enabled: !!res.data.smart.enabled, on: Object.values(res.data.smart.rules || {}).filter((r) => r.enabled).length, total: Object.keys(res.data.smart.rules || {}).length }
+      : null,
+    smartUrl: dashboardUrl(session.shop, "smartpopups"),
     error: res.ok && res.data.success ? null : "Could not load the popup designs. Please refresh.",
   });
 };
@@ -78,7 +83,7 @@ const PRIZE_TYPES = REWARD_TYPES.filter((t) => t.value !== "none");
 const TRIGGER_LABEL = { after_push: "after the subscribe step", timer: "after page load", second_page: "on the 2nd page", exit_intent: "on exit intent", icon_only: "from the offer icon only" };
 
 export default function PopupsPage() {
-  const { data, library, storeName, shopDomain, pendingRewards, discountsGranted: grantedAtLoad, error } = useLoaderData();
+  const { data, library, storeName, shopDomain, pendingRewards, discountsGranted: grantedAtLoad, smart, smartUrl, error } = useLoaderData();
   const result = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
@@ -187,6 +192,20 @@ export default function PopupsPage() {
                   <Badge tone={l.enabled ? "info" : undefined}>{`Lead popup · ${l.enabled ? `${l.layout === "glass" ? { form: "glass", spin: "spin the wheel", scratch: "scratch card" }[l.game] || "glass" : l.layout} · ${TRIGGER_LABEL[l.trigger] || l.trigger}` : "off"}`}</Badge>
                   {ic?.enabled ? <Badge>Offer icon on</Badge> : null}
                   <Text tone="subdued" variant="bodySm">{!p.enabled && !l.enabled ? "Both are off: shoppers see nothing." : "Never both at once. Each remembers its own answer."}</Text>
+                </InlineStack>
+              </Card>
+            )}
+            {smart && (
+              <Card>
+                <InlineStack gap="300" blockAlign="center" align="space-between" wrap>
+                  <BlockStack gap="100">
+                    <InlineStack gap="200" blockAlign="center">
+                      <Text as="h2" variant="headingSm">Smart popups</Text>
+                      <Badge tone={smart.enabled && smart.on ? "success" : undefined}>{smart.enabled && smart.on ? `${smart.on} of ${smart.total} on` : "Off"}</Badge>
+                    </InlineStack>
+                    <Text tone="subdued" variant="bodySm">One small popup for what holds a shopper back (delivery, trust, discount, sold out, leaving with a cart), shown the moment it is noticed.</Text>
+                  </BlockStack>
+                  <Button onClick={() => window.open(smartUrl, "_blank")}>Set up in dashboard</Button>
                 </InlineStack>
               </Card>
             )}

@@ -7,17 +7,23 @@ import { useActionData, useLoaderData, useNavigation, useSubmit } from "@remix-r
 import { Page, Layout, Card, Text, BlockStack, InlineStack, Badge, Button, Banner, List, InlineGrid, Box } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { backendFetch, dashboardUrl } from "../backend.server";
-import { PASS_SCOPES, checkAccess } from "../pass-shopify.server";
+import { ALL_ORDERS_SCOPE, ORDER_SCOPES, PASS_SCOPES, checkAccess } from "../pass-shopify.server";
 import { themeEditorUrl } from "../storefront-status.server";
 
 async function grantedScopes(scopes) {
   try {
     const s = await scopes.query();
     const has = (x) => s.granted.includes(x) || (x.startsWith("read_") && s.granted.includes("write_" + x.slice(5)));
-    return { all: PASS_SCOPES.every(has), customers: has("read_customers") && has("write_customers"), orders: has("read_orders") };
+    // allOrdersOffered: the released app version declares the scope (Shopify has approved it for the app),
+    // so the merchant can be asked. Until then there is nothing to ask for.
+    const offered = [...(s.optional || []), ...(s.required || [])].includes(ALL_ORDERS_SCOPE);
+    return {
+      all: PASS_SCOPES.every(has), customers: has("read_customers") && has("write_customers"), orders: has("read_orders"),
+      allOrders: s.granted.includes(ALL_ORDERS_SCOPE), allOrdersOffered: offered,
+    };
   } catch (e) {
     console.error("Pass scope query failed:", e.message);
-    return { all: false, customers: false, orders: false };
+    return { all: false, customers: false, orders: false, allOrders: false, allOrdersOffered: false };
   }
 }
 
@@ -55,6 +61,19 @@ export const action = async ({ request }) => {
       return json({ ok: false, message: "Shopify could not open the permission screen. Please try again in a minute." });
     }
     return json({ ok: true, message: "Access is already allowed." });
+  }
+  if (intent === "grant_all_orders") {
+    const now = await grantedScopes(scopes);
+    if (!now.allOrdersOffered) return json({ ok: false, message: "Shopify has not opened older orders for this app yet." });
+    try {
+      // read_all_orders only widens read_orders, so both are asked for together.
+      await scopes.request([...ORDER_SCOPES, ALL_ORDERS_SCOPE]);
+    } catch (e) {
+      if (e instanceof Response) throw e;
+      console.error("Pass all-orders scope request failed:", e.message);
+      return json({ ok: false, message: "Shopify could not open the permission screen. Please try again in a minute." });
+    }
+    return json({ ok: true, message: "Older orders are already allowed." });
   }
   if (intent === "toggle") {
     const enabled = form.get("enabled") === "true";
@@ -180,6 +199,21 @@ export default function PassPage() {
                 </Banner>
               )}
               <Text as="p" tone="subdued">Login works without this. Shoppers then see their profile only.</Text>
+              <InlineStack align="space-between" blockAlign="center" gap="300">
+                <BlockStack gap="100">
+                  <InlineStack gap="200" blockAlign="center">
+                    <Text variant="headingSm" as="h4">Orders older than 60 days</Text>
+                    {granted.allOrders ? <Badge tone="success">Allowed</Badge> : <Badge>Last 60 days only</Badge>}
+                  </InlineStack>
+                  <Text as="p" tone="subdued">
+                    Shopify gives an app only the last 60 days of orders. Allow all orders and each shopper sees their full order history on the account page.
+                    {!granted.allOrders && !granted.allOrdersOffered ? " This needs one more approval from Shopify for the Retner app; the button appears here once it is there." : ""}
+                  </Text>
+                </BlockStack>
+                {granted.orders && !granted.allOrders && granted.allOrdersOffered && (
+                  <Button loading={busy === "grant_all_orders"} onClick={() => send({ intent: "grant_all_orders" })}>Allow all orders</Button>
+                )}
+              </InlineStack>
             </BlockStack>
           </Card>
         </Layout.Section>
