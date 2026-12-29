@@ -167,13 +167,20 @@
 
     // ------------------------------------------------------------ the popup
     var CSS = ':host{all:initial}*{box-sizing:border-box}' +
-        '.card{position:fixed;z-index:2147482000;right:20px;bottom:20px;width:360px;max-width:calc(100vw - 24px);background:#fff;color:#111827;border-radius:20px;padding:22px 20px 14px;--t:#f3f4f6;' +
+        '.card{position:fixed;z-index:2147482000;right:20px;bottom:20px;width:360px;max-width:calc(100vw - 24px);background:#fff;color:#111827;border-radius:20px;padding:22px 20px 14px;--t:#f3f4f6;--px:20px;max-height:calc(100vh - 32px);overflow-y:auto;overscroll-behavior:contain;' +
         'box-shadow:0 18px 48px rgba(0,0,0,.22),0 0 0 1px rgba(17,24,39,.06);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.45;text-align:left;animation:in .28s cubic-bezier(.2,.9,.3,1.05)}' +
         '@supports (background:color-mix(in srgb,red 10%,white)){.card{--t:color-mix(in srgb,var(--a) 11%,#fff)}}' +
         '.store .card{font-family:inherit}.grab{display:none}' +
         '@keyframes in{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}@media (prefers-reduced-motion:reduce){.card{animation:none}}' +
-        '@media (max-width:640px){.card{left:0;right:0;bottom:0;width:auto;max-width:none;border-radius:20px 20px 0 0;padding:22px 18px calc(14px + env(safe-area-inset-bottom,0px))}' +
+        '@media (max-width:640px){.card{left:0;right:0;bottom:0;width:auto;max-width:none;border-radius:20px 20px 0 0;--px:18px;max-height:88vh;padding:22px 18px calc(14px + env(safe-area-inset-bottom,0px))}' +
         '.grab{display:block;position:absolute;top:8px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#e5e7eb}}' +
+        '.pics{position:relative;margin:-22px calc(-1 * var(--px)) 16px;border-radius:20px 20px 0 0;overflow:hidden;background:#f3f4f6}' +
+        '.strip{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}.strip::-webkit-scrollbar{display:none}' +
+        '.strip img{flex:0 0 100%;width:100%;height:180px;object-fit:cover;scroll-snap-align:center;display:block;-webkit-user-drag:none}@supports (aspect-ratio:1){.strip img{height:auto;aspect-ratio:16/9}}.pics.fit img{object-fit:contain}' +
+        '.dots{position:absolute;left:0;right:0;bottom:8px;display:flex;justify-content:center;gap:5px;pointer-events:none}.dots i{width:6px;height:6px;border-radius:3px;background:rgba(255,255,255,.65);box-shadow:0 0 0 1px rgba(0,0,0,.1);transition:width .2s}.dots i.on{width:14px;background:#fff}' +
+        '.nav{position:absolute;top:50%;margin-top:-15px;width:30px;height:30px;border:0;border-radius:50%;background:rgba(255,255,255,.94);color:#111827;box-shadow:0 1px 4px rgba(0,0,0,.22);cursor:pointer;display:none;align-items:center;justify-content:center;font-size:18px;line-height:1;padding:0}.nav.p{left:8px}.nav.n{right:8px}' +
+        '@media (hover:hover){.pics:hover .nav{display:flex}}.nav:focus-visible{display:flex;outline:2px solid var(--a);outline-offset:2px}' +
+        '.haspic .x{background:rgba(255,255,255,.94);box-shadow:0 1px 4px rgba(0,0,0,.22);z-index:1}.haspic .x:hover{background:#fff}.haspic .grab{background:rgba(255,255,255,.9);z-index:1}.haspic .hd{margin-right:0}' +
         '.hd{display:flex;gap:12px;align-items:center;margin:0 36px 12px 0}.ic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--t);color:var(--a)}.ic svg{display:block}' +
         'h3{margin:0;min-width:0;font-size:18px;line-height:1.22;font-weight:700;letter-spacing:-.01em;color:inherit;overflow-wrap:anywhere}' +
         'ul{list-style:none;margin:0 0 4px;padding:0;display:grid;gap:7px;color:#374151}li{position:relative;padding-left:26px;overflow-wrap:anywhere}' +
@@ -192,7 +199,9 @@
         '.no{display:block;width:100%;margin-top:4px;border:0;background:none;color:#6b7280;font:inherit;font-size:13px;padding:9px 8px 5px;cursor:pointer}' +
         '.x:focus-visible,.go:focus-visible,.no:focus-visible{outline:2px solid var(--a);outline-offset:2px}' +
         '.code{margin:10px 0 0;padding:11px;border:1.5px dashed #9ca3af;border-radius:12px;background:#f9fafb;text-align:center;font-weight:700;font-size:17px;letter-spacing:.06em}' +
-        '.by{display:flex;gap:5px;align-items:center;justify-content:center;margin:6px 0 0;font-size:11px;color:#9ca3af}p{margin:0 0 4px;color:#374151}';
+        '.by{display:flex;gap:5px;align-items:center;justify-content:center;margin:6px 0 0;font-size:11px;color:#9ca3af}p{margin:0 0 4px;color:#374151}' +
+        // on phones the picture is a little shorter, so the sheet stays low
+        '@media (max-width:640px){.strip img{height:170px}}@supports (aspect-ratio:1){@media (max-width:640px){.strip img{height:auto;aspect-ratio:2/1}}}';
 
     // One icon per concern, drawn as SVG nodes (no HTML strings). The dashboard preview draws the same ones.
     var P = function (d) { return ['path', { d: d }]; }, O = function (x, y, r) { return ['circle', { cx: x, cy: y, r: r }]; };
@@ -223,6 +232,49 @@
             svg.appendChild(el);
         });
         return svg;
+    }
+    // The pictures of a popup: one is a picture, several slide (swipe, arrows, and on their own every few seconds).
+    // A picture that fails to load is dropped; with none left the strip goes away.
+    var picTimer = null;
+    function pictures(card, list, fit) {
+        var strip = h('div', { cls: 'strip' }), dots = h('div', { cls: 'dots' }), box = h('div', { cls: 'pics' + (fit === 'contain' ? ' fit' : '') }, [strip, dots]);
+        var at = 0, held = false, prev = h('button', { cls: 'nav p', type: 'button', 'aria-label': 'Previous picture', text: '‹' }), next = h('button', { cls: 'nav n', type: 'button', 'aria-label': 'Next picture', text: '›' });
+        function count() { return strip.children.length; }
+        function mark() { var i, d = dots.children; for (i = 0; i < d.length; i++) d[i].className = i === at ? 'on' : ''; }
+        function build() {
+            var n = count(), i;
+            if (!n) { if (picTimer) { clearInterval(picTimer); picTimer = null; } if (box.parentNode) box.parentNode.removeChild(box); card.className = card.className.replace(' haspic', ''); return; }
+            while (dots.firstChild) dots.removeChild(dots.firstChild);
+            if (n > 1) for (i = 0; i < n; i++) dots.appendChild(h('i'));
+            prev.style.visibility = next.style.visibility = n > 1 ? '' : 'hidden';
+            if (at >= n) at = 0;
+            mark();
+        }
+        function go(i) {
+            var n = count(); if (n < 2) return;
+            at = (i + n) % n;
+            try { strip.scrollTo({ left: at * strip.clientWidth, behavior: 'smooth' }); } catch (e) { strip.scrollLeft = at * strip.clientWidth; }
+            mark();
+        }
+        list.filter(function (src) { return /^https:\/\//i.test(String(src || '')); }).slice(0, 5).forEach(function (src, i) {
+            var img = h('img', { alt: '', decoding: 'async', draggable: 'false' });
+            if (i) img.setAttribute('loading', 'lazy');
+            img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); build(); };
+            img.src = src;
+            strip.appendChild(img);
+        });
+        strip.addEventListener('scroll', function () { if (!strip.clientWidth) return; var i = Math.round(strip.scrollLeft / strip.clientWidth); if (i !== at && i < count()) { at = i; mark(); } });
+        prev.onclick = function () { held = true; go(at - 1); };
+        next.onclick = function () { held = true; go(at + 1); };
+        ['touchstart', 'pointerdown', 'mouseenter', 'focusin'].forEach(function (ev) { box.addEventListener(ev, function () { held = true; }, { passive: true }); });
+        box.appendChild(prev); box.appendChild(next);
+        build();
+        var still = false;
+        try { still = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+        if (picTimer) clearInterval(picTimer);
+        // It moves on its own until the shopper touches it.
+        picTimer = count() > 1 && !still ? setInterval(function () { if (!held && !document.hidden) go(at + 1); }, 3500) : null;
+        return box;
     }
     function head(name, title) { return h('div', { cls: 'hd' }, [h('span', { cls: 'ic' }, [icon(name, 21)]), h('h3', { text: title })]); }
     function brandLine() { return h('p', { cls: 'by' }, [icon('lock', 11), h('span', { text: 'Secured by Retner' })]); }
@@ -267,6 +319,7 @@
         var wrap = h('div', { cls: cfg.font === 'store' ? 'store' : '' }, [card]);
         var x = h('button', { cls: 'x', type: 'button', 'aria-label': 'Close', text: '×' });
         x.onclick = function () { close('x'); };
+        if (rule.images && rule.images.length) { card.className += ' haspic'; card.appendChild(pictures(card, rule.images, rule.fit)); }
         card.appendChild(h('span', { cls: 'grab' }));
         card.appendChild(x);
         card.appendChild(head(concern, t.title));
@@ -324,6 +377,8 @@
         // The field is never focused for the shopper: they may be typing somewhere else on the page.
     }
     function thanks(card, code, consented) {
+        if (picTimer) { clearInterval(picTimer); picTimer = null; }
+        card.className = card.className.replace(' haspic', '');
         while (card.firstChild) card.removeChild(card.firstChild);
         var x = h('button', { cls: 'x', type: 'button', 'aria-label': 'Close', text: '×' });
         x.onclick = function () { close('x'); };
@@ -343,6 +398,7 @@
             // "Got it" on an answer is not a no; the cross and "Not now" are.
             if (via !== 'ok') { var m = mem(); m.closed = m.closed || {}; m.closed[open.concern] = Date.now(); saveMem(m); }
         }
+        if (picTimer) { clearInterval(picTimer); picTimer = null; }
         if (host && host.parentNode) host.parentNode.removeChild(host);
         host = null; root = null; open = null;
         window.__retnerSmartOpen = false;
