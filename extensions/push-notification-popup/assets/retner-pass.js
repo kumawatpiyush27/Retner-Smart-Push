@@ -123,10 +123,14 @@
         svg.setAttribute('viewBox', '80 70 870 870'); svg.setAttribute('width', size); svg.setAttribute('height', size);
         svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); svg.setAttribute('data-retner-pass-icon', '');
         svg.style.cssText = 'display:block;width:' + size + 'px;height:' + size + 'px;fill:none;overflow:visible;flex:none';
-        var line = 'fill:none;stroke:currentColor;stroke-width:66;stroke-linecap:butt';
-        [['path', { d: 'M622 170A196 196 0 1 0 355 458' }, line], ['path', { d: 'M147 937A345 345 0 0 1 328 646' }, line], ['path', { d: 'M790 764A345 345 0 0 1 826 937' }, line],
+        var line = 'fill:none;stroke:currentColor;stroke-width:66;stroke-linecap:butt', solid = 'fill:currentColor;stroke:none';
+        // The merchant can pick a plain person outline instead; it takes the theme's icon colour as a whole.
+        var plain = !!(cfg && cfg.icon === 'person');
+        if (plain) svg.setAttribute('viewBox', '0 0 18 18');
+        (plain ? [['path', { d: 'M13.0111 5.30078C13.011 2.90552 11.0695 0.963867 8.67419 0.963867C6.27899 0.96396 4.33737 2.90558 4.33728 5.30078C4.33728 7.69606 6.27893 9.6376 8.67419 9.6377V10.6016C5.74663 10.6015 3.37341 8.22836 3.37341 5.30078C3.3735 2.37328 5.74669 9.25132e-05 8.67419 0C11.6018 0 13.9749 2.37322 13.975 5.30078C13.975 8.22842 11.6018 10.6016 8.67419 10.6016V9.6377C11.0695 9.6377 13.0111 7.69612 13.0111 5.30078Z' }, solid],
+            ['path', { d: 'M16.4832 11.5704C16.9691 11.6198 17.3484 12.0304 17.3484 12.5294V17.3487H16.3845V12.5294H0.963854V17.3487H0V12.5294C0 12.0304 0.379233 11.6198 0.865223 11.5704L0.963854 11.5655H16.3845L16.4832 11.5704Z' }, solid]] : [['path', { d: 'M622 170A196 196 0 1 0 355 458' }, line], ['path', { d: 'M147 937A345 345 0 0 1 328 646' }, line], ['path', { d: 'M790 764A345 345 0 0 1 826 937' }, line],
             ['polygon', { points: '742,498 900,498 546,908 512,908 534,612 728,612' }, 'fill:#FDBBB0;stroke:#FDBBB0;stroke-width:16;stroke-linejoin:round'],
-            ['polygon', { points: '738,200 768,200 724,608 384,608' }, 'fill:#FD8B7B;stroke:#FD8B7B;stroke-width:16;stroke-linejoin:round']].forEach(function (s) {
+            ['polygon', { points: '738,200 768,200 724,608 384,608' }, 'fill:#FD8B7B;stroke:#FD8B7B;stroke-width:16;stroke-linejoin:round']]).forEach(function (s) {
             var el = document.createElementNS(ns, s[0]);
             for (var k in s[1]) el.setAttribute(k, s[1][k]);
             el.style.cssText = s[2];
@@ -1273,7 +1277,9 @@
     function configure(pass) {
         var next = pass && pass.enabled ? pass : null;
         write(CFG_KEY, next || { enabled: false });
+        var drawn = cfg ? cfg.icon : null;
         cfg = withShop(next);
+        if (drawn !== (cfg ? cfg.icon : null)) restoreIcons();   // another icon was picked: the ones already in the header are drawn again
         var kept = read(TOKEN_KEY);
         if (cfg && !cfg.no_code && kept && kept.q) clearSession();   // codes are on now: the number has to be proven
         if (cfg && cfg.replace_icon) { swapIcons(); watch(); } else { unwatch(); restoreIcons(); }
