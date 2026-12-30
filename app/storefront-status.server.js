@@ -6,6 +6,8 @@
 // When the embed is switched off in the theme, both go quiet and nothing is
 // collected or tracked, so the app warns the merchant.
 // `db` is the adapter from tracking.server.js: prismaDb(prisma) in routes.
+import { promises as dns } from "node:dns";
+import { isIP } from "node:net";
 
 const FRESH_MS = 3 * 24 * 3600e3;
 
@@ -46,6 +48,23 @@ export async function storefrontStatus(storeId, health, { db, now = Date.now() }
 // embed null = page could not be read (password page, timeout). `logo` is a
 // best guess at the store logo (og:image / apple-touch-icon / header logo)
 // used to prefill branding.
+const PRIVATE_V4 = /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|22[4-9]\.|2[3-5]\d\.)/;
+export function privateAddress(ip) {
+  const a = String(ip || "").toLowerCase();
+  const v4 = a.startsWith("::ffff:") ? a.slice(7) : a;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return PRIVATE_V4.test(v4);
+  return a === "::" || a === "::1" || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || a.startsWith("::ffff:");
+}
+// true only for an https address whose host resolves to public addresses.
+export async function publicHttps(url, lookup = (h) => dns.lookup(h, { all: true, verbatim: true })) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  if (u.protocol !== "https:") return false;
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host)) return !privateAddress(host);
+  try { const list = await lookup(host); return list.length > 0 && list.every((x) => !privateAddress(x.address)); } catch { return false; }
+}
+
 export async function inspectStorefront(shop) {
   const out = { embed: null, passwordProtected: false, logo: "", title: "" };
   try {
@@ -57,6 +76,8 @@ export async function inspectStorefront(shop) {
     let url = `https://${shop}/`;
     let res = null;
     for (let hop = 0; hop < 4; hop++) {
+      // A store's main domain is the merchant's own DNS: it must not be able to point this server at an inside address.
+      if (!(await publicHttps(url))) { clearTimeout(t); return out; }
       res = await fetch(url, { redirect: "manual", signal: ctrl.signal, headers });
       if (res.status < 300 || res.status >= 400) break;
       const loc = res.headers.get("location") || "";

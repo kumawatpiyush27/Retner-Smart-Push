@@ -64,15 +64,15 @@ export const loader = async ({ request }) => {
     return redirect(`/app/plan?${q}`);
   }
   // Opened from the dashboard with a plan preselected: go straight to Shopify.
-  const pick = url.searchParams.get("pick");
+  // A paid plan only opens Shopify's approval screen, where the merchant still has to agree. Free is different:
+  // it cancels the paid plan, so a link alone must never do it (anyone could send the merchant such a link).
+  // The page opens and the merchant presses "Free" there.
+  const asked = url.searchParams.get("pick");
+  const pick = asked === "free" ? null : asked;
   if (pick) {
     const res0 = await backendFetch(session.shop, "/my-store/plan");
     const trial = res0.ok ? res0.data.trial : null;
-    if (pick === "free") {
-      try { await cancelAll(billing); await syncBackend(session.shop, null, "picked_free"); }
-      catch (e) { if (isManagedPricingError(e)) confirmationUrl = managedPricingUrl(session.shop); }
-    }
-    else confirmationUrl = await confirmationUrlFor(admin, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial).catch(() => null);
+    confirmationUrl = await confirmationUrlFor(admin, session.shop, pick, url.searchParams.get("interval") === "yearly" ? "yearly" : "monthly", trial).catch(() => null);
   }
   // Managed pricing has no return hop we control, so read the subscription on every visit.
   if (!pick) {
@@ -86,6 +86,7 @@ export const loader = async ({ request }) => {
     dashboardPlanUrl: dashboardUrl(session.shop, "plan"),
     billed: url.searchParams.get("billed") || null,
     wanted: url.searchParams.get("wanted") || null,
+    askedFree: asked === "free",
     confirmationUrl,
   });
 };
@@ -122,7 +123,7 @@ export const action = async ({ request }) => {
 };
 
 export default function PlanPage() {
-  const { data, error, dashboardPlanUrl, billed, wanted, confirmationUrl } = useLoaderData();
+  const { data, error, dashboardPlanUrl, billed, wanted, askedFree, confirmationUrl } = useLoaderData();
   const result = useActionData();
   // Since the subscription is read back on every visit (not only on ?billing=return),
   // a plan picked on Shopify's own pricing page is picked up too.
@@ -175,6 +176,7 @@ export default function PlanPage() {
             {result?.message && <Banner tone={result.ok ? "success" : "warning"}>{result.message}</Banner>}
             {goTo && <Banner tone="info" title="Opening Shopify's approval screen…"><p>If nothing happens, <a href={goTo} target="_top" rel="noreferrer">open it here</a>.</p></Banner>}
             {billed && <Banner tone="success" title={`${plan?.name || billed} plan is active`}><p>Shopify approved the subscription. It is on your Shopify bill from now; every feature of the plan is live.</p></Banner>}
+            {askedFree && !result && <Banner tone="info" title="Move to the Free plan"><p>Nothing has changed yet. Press “Free” below to cancel the paid plan; your subscribers, campaigns and automations are all kept.</p></Banner>}
             {!billed && wanted && <Banner tone="warning" title="The subscription was not approved"><p>Shopify did not confirm the {wanted} plan, so nothing changed. Try again whenever you like.</p></Banner>}
             {/* Trial banner only while the trial runs, or after it ended with no plan picked.
                 Once a plan is chosen (or billed) the plan card below says everything. */}

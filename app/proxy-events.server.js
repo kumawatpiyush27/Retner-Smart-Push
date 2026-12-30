@@ -18,7 +18,7 @@ export async function handleProxyEvent(request, transform = (b) => b) {
   try { body = JSON.parse(text); } catch { return cors(proxy, json({ ok: false }, { status: 400 })); }
 
   try {
-    const result = await ingestEvent(prismaDb(prisma), { storeId: proxy.storeId, body: transform(body) });
+    const result = await ingestEvent(prismaDb(prisma), { storeId: proxy.storeId, body: transform(body), customerId: proxy.headless ? null : proxy.customerId });
     return cors(proxy, json({ ok: result.ok }, { status: result.status }));
   } catch (e) {
     console.error("Track event error:", e.message);

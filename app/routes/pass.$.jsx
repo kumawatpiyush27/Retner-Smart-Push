@@ -222,7 +222,10 @@ export const action = async ({ request, params }) => {
   if (request.method !== "POST") return json({ success: false, error: "Method not allowed" }, { status: 405 });
   const proxy = await verifyStorefront(request);
   if (!proxy) return json({ success: false, error: "Unauthorized" }, { status: 401 });
-  const handler = handlers[String(params["*"] || "").replace(/\/+$/, "")];
+  // Shopper login runs on the Shopify storefront only; a headless key (public in that site's code) does not open it.
+  if (proxy.headless) return cors(proxy, json({ success: false, error: "Not available" }, { status: 403 }));
+  const name = String(params["*"] || "").replace(/\/+$/, "");
+  const handler = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;
   if (!handler) return cors(proxy, json({ success: false, error: "Not found" }, { status: 404 }));
   let data = {};
   try { data = await request.json(); } catch { data = {}; }

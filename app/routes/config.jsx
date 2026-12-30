@@ -38,7 +38,7 @@ export const loader = async ({ request }) => {
     const pass = popupRes.ok && popupRes.data.pass && popupRes.data.pass.enabled && !proxy.headless ? popupRes.data.pass : null;
     return cors(proxy, json(
       { success: true, direct_prompt_enabled: !!row.direct_prompt_enabled, popup, pass, store_logo: row.logo_url || "", store_name: row.store_name || "" },
-      { headers: { "Cache-Control": "public, max-age=300" } }
+      { headers: { "Cache-Control": proxy.headless ? "private, max-age=300" : "public, max-age=300", Vary: "X-Retner-Key" } }
     ));
   } catch (e) {
     console.error("Config error:", e.message);

@@ -49,8 +49,8 @@
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
       }
 
-      var shop = "{{ shop.permanent_domain }}";
-      var rawApiBase = "{{ block.settings.api_base_url | strip }}";
+      var shop = {{ shop.permanent_domain | json }};
+      var rawApiBase = String({{ block.settings.api_base_url | strip | json }} || "");
       if (!rawApiBase || rawApiBase.trim() === "") rawApiBase = "https://app.retner.ai";
       var apiBase = rawApiBase.replace(/^http:\/\//i, "https://");
 

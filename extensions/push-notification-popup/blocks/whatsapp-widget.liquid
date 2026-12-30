@@ -13,7 +13,7 @@
       "type": "text",
       "id": "api_base_url",
       "label": "API Base URL",
-      "default": "https://edgar-pseudoaggressive-conception.ngrok-free.dev",
+      "default": "https://app.retner.ai",
       "info": "The base URL of your backend API. Must be HTTPS (e.g. https://yourdomain.com). HTTP will not work on live stores."
     }
   ]
@@ -24,10 +24,11 @@
   {% unless request.page_type == 'password' %}
     <script data-retner-wa-loader>
       (function() {
-        var shop = "{{ shop.permanent_domain }}";
-        
-        
-        var apiBase = "{{ block.settings.api_base_url }}";
+        var shop = {{ shop.permanent_domain | json }};
+        // The script runs on the store with full access to the page, so it is loaded only over https and never from
+        // a developer tunnel (the old default was one): whoever holds that tunnel name could serve anything.
+        var apiBase = String({{ block.settings.api_base_url | strip | json }} || "").replace(/\/+$/, "");
+        if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(apiBase) || /(ngrok|loca\.lt|localtunnel|trycloudflare|localhost)/i.test(apiBase)) apiBase = "https://app.retner.ai";
 
         
         var script = document.createElement("script");

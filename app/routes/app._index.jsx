@@ -256,8 +256,8 @@ export default function Index() {
   const openThemeEditor = () => window.open(themeUrl, "_blank");
 
   const openDashboard = () => {
-    if (ssoUrl) window.open(ssoUrl, '_blank');
-    else window.open(adminUrl, '_blank');
+    if (ssoUrl) window.open(ssoUrl, '_blank', 'noopener');
+    else window.open(adminUrl, '_blank', 'noopener');
   };
 
   const openAutomations = () => window.location.href = '/app/additional';

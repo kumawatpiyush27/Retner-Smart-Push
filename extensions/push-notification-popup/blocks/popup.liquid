@@ -183,16 +183,16 @@
     </div>
     <div class="rp-ribbon" id="retnerPopupRibbon"></div>
     <div class="rp-head rp-band" id="retnerPopupHead">
-      <img class="rp-logo" id="retnerPopupLogo" src="{% if block.settings.logo_url != blank %}{{ block.settings.logo_url }}{% else %}https://push-retner.vercel.app/logo.png{% endif %}" alt="" onerror="this.src='https://push-retner.vercel.app/logo.png'">
-      <span class="rp-store">{{ shop.name }}</span>
+      <img class="rp-logo" id="retnerPopupLogo" src="{% if block.settings.logo_url != blank %}{{ block.settings.logo_url | escape }}{% else %}https://push-retner.vercel.app/logo.png{% endif %}" alt="" onerror="this.src='https://push-retner.vercel.app/logo.png'">
+      <span class="rp-store">{{ shop.name | escape }}</span>
       <button class="rp-x" onclick="handleRetnerClose()" aria-label="Close">✕</button>
     </div>
     <div class="rp-body" id="retnerDefaultBody">
-      <p class="rp-title"><span class="rp-bell" id="retnerBell">🔔</span><span id="retnerPopupTitle">{{ block.settings.title }}</span></p>
-      <p class="rp-msg" id="retnerPopupMsg">{{ block.settings.message }}</p>
-      <div class="rp-badge{% if block.settings.offer_text == blank %} rp-hidden{% endif %}" id="retnerPopupBadge"><span>🎁</span><span id="retnerPopupBadgeText">{{ block.settings.offer_text }}</span></div>
+      <p class="rp-title"><span class="rp-bell" id="retnerBell">🔔</span><span id="retnerPopupTitle">{{ block.settings.title | escape }}</span></p>
+      <p class="rp-msg" id="retnerPopupMsg">{{ block.settings.message | escape }}</p>
+      <div class="rp-badge{% if block.settings.offer_text == blank %} rp-hidden{% endif %}" id="retnerPopupBadge"><span>🎁</span><span id="retnerPopupBadgeText">{{ block.settings.offer_text | escape }}</span></div>
       <div class="rp-actions">
-        <button class="rp-allow" id="retnerAllowBtn" onclick="handleRetnerAllow()"><span id="retnerAllowBell">🔔 </span><span id="retnerAllowText">{{ block.settings.btn_text }}</span></button>
+        <button class="rp-allow" id="retnerAllowBtn" onclick="handleRetnerAllow()"><span id="retnerAllowBell">🔔 </span><span id="retnerAllowText">{{ block.settings.btn_text | escape }}</span></button>
         <button class="rp-later" id="retnerLaterBtn" onclick="handleRetnerClose()">Later</button>
       </div>
       <div class="rp-fine" id="retnerPopupFine"></div>
@@ -311,7 +311,8 @@
     var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     var isStandalone = window.navigator.standalone === true;
     var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && window.matchMedia('(max-width: 767px)').matches);
-    var isThemeEditor = window.location.search.includes('preview_theme_id') || window.self !== window.top;
+    // Only Shopify's theme editor counts as the editor. A preview link (?preview_theme_id=…) is a normal visit and follows the saved settings.
+    var isThemeEditor = {{ request.design_mode | json }} === true || !!(window.Shopify && window.Shopify.designMode);
     var $ = function (id) { return document.getElementById(id); };
     // Popup events on the visitor timeline (retner-events.js; nothing is sent without analytics consent). Never the typed value.
     function rt(type, props) { try { if (window.RetnerEvents) window.RetnerEvents.track(type, props || {}); } catch (e) {} }
@@ -435,7 +436,11 @@
       return new Promise(function (resolve) {
         pushResolve = resolve;
         if (!push.enabled && !bypassTheme) return pushEnded();
-        if (isThemeEditor) { setTimeout(showPush, push.delay * 1000); return; }
+        if (isThemeEditor) {
+          // "Skip the popup" is on (here or in the app): the editor shows no popup either, like the store.
+          if (bypassTheme || push.bypass) return pushEnded();
+          setTimeout(showPush, push.delay * 1000); return;
+        }
         // "Hide on mobile phones": skip the subscribe popup; the lead popup still follows its own trigger.
         if (push.hide_mobile && isMobile) return pushEnded();
         if (sessionStorage.getItem('retnerPopupShown')) return pushEnded();
@@ -728,7 +733,17 @@
             if (config.direct_prompt_enabled) push.bypass = true;
           }
         } catch (e) { console.error('[Retner] Failed to fetch push config', e); }
-      } else if (window.__retnerPreviewLead) { lead = window.__retnerPreviewLead; brand = window.__retnerPreviewBrand || null; }
+      } else {
+        if (window.__retnerPreviewLead) { lead = window.__retnerPreviewLead; brand = window.__retnerPreviewBrand || null; }
+        // Theme editor: the design comes from the settings on the right, but "popup off" and "skip the popup" saved in the app are followed.
+        try {
+          var edRes = await fetch('/apps/push/config'); var edCfg = await edRes.json();
+          if (edCfg && edCfg.success) {
+            if (edCfg.direct_prompt_enabled) push.bypass = true;
+            if (edCfg.popup && edCfg.popup.push && edCfg.popup.push.enabled === false) push.enabled = false;
+          }
+        } catch (e4) {}
+      }
       applyPush(push); if (lead && lead.enabled) applyLead(lead);
       initIcon();
       await subscribeStep();

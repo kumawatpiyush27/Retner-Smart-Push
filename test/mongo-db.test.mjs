@@ -170,10 +170,13 @@ test("tracking: cart, superseded cart, product views, link, visit", async () => 
   assert.equal(views[0].product_id, "555");
   assert.equal(views[0].notified_at, null);
 
-  assert.equal((await T.ingestEvent(db, { storeId: STORE, body: { event: "link", endpoint: EP, cartToken: null, customerId: "cust2" } })).status, 200);
+  // A customer id typed into the body is ignored; only the one Shopify signed for the request is saved.
+  assert.equal((await T.ingestEvent(db, { storeId: STORE, body: { event: "link", endpoint: EP, cartToken: null, customerId: "999" } })).status, 200);
+  assert.equal((await docs("subscriptions", { endpoint: EP }))[0].customer_id ?? null, null, "a customer id from the browser is not saved");
+  assert.equal((await T.ingestEvent(db, { storeId: STORE, body: { event: "link", endpoint: EP, cartToken: null, customerId: "999" }, customerId: "7781" })).status, 200);
   assert.equal((await T.ingestEvent(db, { storeId: STORE, body: { event: "visit", endpoint: EP } })).status, 200);
   const [sub] = await docs("subscriptions", { endpoint: EP });
-  assert.equal(sub.customer_id, "cust2");
+  assert.equal(sub.customer_id, "7781");
   assert.equal(sub.cart_token, "tok_second2", "link with null cart token keeps the tracked one");
   assert.ok(sub.last_seen_at);
 

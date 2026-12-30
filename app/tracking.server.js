@@ -123,15 +123,19 @@ export function validateEvent(body) {
 
   if (body.event === "link") {
     const token = normalizeCartToken(body.cartToken);
-    return { ...base, event: "link", cartToken: token, customerId: str(body.customerId, 40) || null };
+    // The customer id is not read from the body: ingestEvent takes the one Shopify signed (logged_in_customer_id).
+    return { ...base, event: "link", cartToken: token, customerId: null };
   }
   return null;
 }
 
 // Writes one event. Returns { ok, status }.
-export async function ingestEvent(db, { storeId, body }) {
+// customerId: only the id Shopify signed for this request (null when logged out or headless). A browser could
+// otherwise name any customer and have its own device added to that person's profile.
+export async function ingestEvent(db, { storeId, body, customerId = null }) {
   const ev = validateEvent(body);
   if (!ev) return { ok: false, status: 400 };
+  if (ev.event === "link") ev.customerId = /^\d{1,20}$/.test(String(customerId || "")) ? String(customerId) : null;
 
   // Only real subscribers of this store can be tracked.
   const subs = await db.query(`SELECT store_id FROM subscriptions WHERE endpoint = $1`, [ev.endpoint]);
